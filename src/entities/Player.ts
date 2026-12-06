@@ -12,6 +12,8 @@ import type { Projectile } from './Projectile';
 export class Player implements PhysicsBody {
   x = 0;
   y = 0;
+  prevX = 0;
+  prevY = 0;
   w: number = PHYSICS.PLAYER_WIDTH;
   h: number = PHYSICS.PLAYER_HEIGHT;
   vx = 0;
@@ -50,6 +52,11 @@ export class Player implements PhysicsBody {
   dropBridgeTimer = 0;
   boostTimer = 0;
 
+  // Two-stage speed curve state (controlled run -> gradual turbo sprint)
+  runHoldTimer = 0;
+  sprintFactor = 0; // 0 = base run, 1 = full turbo sprint
+  private lastRunDir: -1 | 0 | 1 = 0;
+
   // Animation state
   animTime = 0;
   runCycle = 0;
@@ -68,6 +75,11 @@ export class Player implements PhysicsBody {
 
   constructor(spawnX: number, spawnY: number) {
     this.resetFull(spawnX, spawnY);
+  }
+
+  capturePrevious(): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
   }
 
   resetFull(spawnX: number, spawnY: number): void {
@@ -90,6 +102,8 @@ export class Player implements PhysicsBody {
   respawnAtCheckpoint(): void {
     this.x = this.spawnX;
     this.y = this.spawnY;
+    this.prevX = this.spawnX;
+    this.prevY = this.spawnY;
     this.w = PHYSICS.PLAYER_WIDTH;
     this.h = PHYSICS.PLAYER_HEIGHT;
     this.vx = 0;
@@ -105,6 +119,9 @@ export class Player implements PhysicsBody {
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.boostTimer = 0;
+    this.runHoldTimer = 0;
+    this.sprintFactor = 0;
+    this.lastRunDir = 0;
     this.dead = false;
     this.squashX = 1;
     this.squashY = 1;
@@ -120,7 +137,7 @@ export class Player implements PhysicsBody {
   }
 
   get speedRatio(): number {
-    return Math.min(1.4, Math.abs(this.vx) / PHYSICS.MAX_RUN_SPEED);
+    return Math.min(1.4, Math.abs(this.vx) / PHYSICS.SPRINT_MAX_SPEED);
   }
 
   update(
@@ -155,7 +172,7 @@ export class Player implements PhysicsBody {
     }
 
     // Horizontal input
-    const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const moveDir = ((input.right ? 1 : 0) - (input.left ? 1 : 0)) as -1 | 0 | 1;
     if (moveDir !== 0 && this.hurtTimer <= 0.12) {
       this.facing = moveDir > 0 ? 1 : -1;
     }
@@ -186,11 +203,44 @@ export class Player implements PhysicsBody {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
-    // Horizontal momentum acceleration / deceleration
-    const topSpeed = this.boostTimer > 0 ? PHYSICS.BOOST_MAX_SPEED : PHYSICS.MAX_RUN_SPEED;
+    // --- TWO-STAGE SPEED CURVE ---
+    // Stage 1 (0..SPRINT_DELAY_SECONDS): crisp controlled base run for precise platforming.
+    // Stage 2 (sustained directional hold on ground/slopes): smooth ease-in to faster sprint.
+    const maxHoldTime = PHYSICS.SPRINT_DELAY_SECONDS + PHYSICS.SPRINT_RAMP_SECONDS;
+    if (this.hurtTimer > 0.1 || this.crouching || moveDir === 0) {
+      this.runHoldTimer = Math.max(0, this.runHoldTimer - PHYSICS.SPRINT_DECAY_RATE * dt);
+      if (moveDir === 0 && Math.abs(this.vx) < 20) {
+        this.lastRunDir = 0;
+      }
+    } else if (moveDir !== this.lastRunDir && this.lastRunDir !== 0) {
+      // Reversing direction immediately resets sprint buildup so turning on ledges stays controlled
+      this.runHoldTimer = 0;
+      this.lastRunDir = moveDir;
+    } else {
+      this.lastRunDir = moveDir;
+      if (this.grounded && this.hitWall === 0) {
+        this.runHoldTimer = Math.min(maxHoldTime, this.runHoldTimer + dt);
+      }
+    }
+
+    if (this.hitWall !== 0) {
+      this.runHoldTimer = 0;
+    }
+
+    const rawSprintT = Math.max(
+      0,
+      Math.min(1, (this.runHoldTimer - PHYSICS.SPRINT_DELAY_SECONDS) / PHYSICS.SPRINT_RAMP_SECONDS)
+    );
+    // Smoothstep ease-in/out for natural acceleration into turbo sprint
+    this.sprintFactor = rawSprintT * rawSprintT * (3 - 2 * rawSprintT);
+    const currentRunCap =
+      PHYSICS.BASE_MAX_RUN_SPEED +
+      (PHYSICS.SPRINT_MAX_SPEED - PHYSICS.BASE_MAX_RUN_SPEED) * this.sprintFactor;
+    const topSpeed = this.boostTimer > 0 ? PHYSICS.BOOST_MAX_SPEED : currentRunCap;
+
+    // Horizontal momentum acceleration / crisp stopping friction
     if (this.hurtTimer <= 0.1) {
       if (this.crouching) {
-        // Crouch slide deceleration
         const decel = PHYSICS.CROUCH_FRICTION * dt;
         if (Math.abs(this.vx) <= decel) this.vx = 0;
         else this.vx -= Math.sign(this.vx) * decel;
@@ -202,17 +252,18 @@ export class Player implements PhysicsBody {
             : PHYSICS.GROUND_ACCEL
           : PHYSICS.AIR_ACCEL;
 
-        if (reversing && this.grounded && Math.abs(this.vx) > 220) {
+        if (reversing && this.grounded && Math.abs(this.vx) > 190) {
           this.skidDustTimer -= dt;
           if (this.skidDustTimer <= 0) {
-            this.skidDustTimer = 0.05;
+            this.skidDustTimer = 0.055;
             particles.emitDust(this.centerX, this.y + this.h - 2, -moveDir, 2);
           }
         }
 
-        // Preserve speed above maxRunSpeed briefly during turbo boosts/springs
+        // Preserve speed above run cap gently during boost pads & diagonal spring launches
         if (Math.sign(this.vx) === moveDir && Math.abs(this.vx) > topSpeed) {
-          this.vx -= Math.sign(this.vx) * 520 * dt;
+          const decay = this.boostTimer > 0 ? 280 : 640;
+          this.vx -= Math.sign(this.vx) * Math.min(Math.abs(this.vx) - topSpeed, decay * dt);
         } else {
           this.vx += moveDir * accel * dt;
           if (Math.abs(this.vx) > topSpeed) {
@@ -226,14 +277,16 @@ export class Player implements PhysicsBody {
       }
     }
 
-    // Slope momentum influence (downhill turbo thrill!)
+    // Slope momentum influence (smooth downhill assist without runaway speed)
     if (this.grounded && this.onSlope && !this.crouching) {
       const slopePush = this.slopeGrad * PHYSICS.SLOPE_DOWN_ACCEL * dt;
-      if (Math.abs(this.vx) > 35) {
+      if (Math.abs(this.vx) > 45) {
         const movingDownhill = Math.sign(this.vx) === Math.sign(this.slopeGrad);
-        this.vx += movingDownhill ? slopePush : -Math.sign(this.vx) * Math.abs(this.slopeGrad) * PHYSICS.SLOPE_UP_DRAG * dt;
-        const cap = Math.max(topSpeed, PHYSICS.MAX_RUN_SPEED * 1.18);
-        this.vx = Math.max(-cap, Math.min(cap, this.vx));
+        this.vx += movingDownhill
+          ? slopePush
+          : -Math.sign(this.vx) * Math.abs(this.slopeGrad) * PHYSICS.SLOPE_UP_DRAG * dt;
+        const slopeCap = Math.max(topSpeed, PHYSICS.SPRINT_MAX_SPEED * 1.12);
+        this.vx = Math.max(-slopeCap, Math.min(slopeCap, this.vx));
       }
     }
 
@@ -245,19 +298,20 @@ export class Player implements PhysicsBody {
       this.onSlope = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
-      this.squashX = 0.78;
-      this.squashY = 1.24;
+      this.squashX = 0.8;
+      this.squashY = 1.22;
       particles.emitDust(this.centerX, this.y + this.h, -Math.sign(this.vx) || 0, 5);
       sound.playJump();
     }
 
     // Variable jump height cut when releasing jump early
-    if (!input.jump && this.vy < -260 && this.boostTimer <= 0) {
-      this.vy *= Math.pow(PHYSICS.JUMP_CUT_MULTIPLIER, dt * 16);
+    if (!input.jump && this.vy < -240 && this.boostTimer <= 0) {
+      this.vy *= Math.pow(PHYSICS.JUMP_CUT_MULTIPLIER, dt * 15);
     }
 
-    // Gravity
-    this.vy = Math.min(PHYSICS.MAX_FALL_SPEED, this.vy + PHYSICS.GRAVITY * dt);
+    // Snappy, readable gravity (slightly firmer on descent for crisp landings)
+    const grav = this.vy > 0 ? PHYSICS.GRAVITY * PHYSICS.FALL_GRAVITY_MULTIPLIER : PHYSICS.GRAVITY;
+    this.vy = Math.min(PHYSICS.MAX_FALL_SPEED, this.vy + grav * dt);
 
     // Move & resolve terrain/slope/bridge collisions
     const wasGrounded = this.grounded;
@@ -266,8 +320,8 @@ export class Player implements PhysicsBody {
 
     // Landing impact juice
     if (!wasGrounded && this.grounded && preVy > 220) {
-      this.squashX = 1.22;
-      this.squashY = 0.8;
+      this.squashX = 1.2;
+      this.squashY = 0.82;
       particles.emitDust(this.centerX, this.y + this.h, 0, 5);
     }
 
@@ -276,17 +330,17 @@ export class Player implements PhysicsBody {
     this.squashX += (1 - this.squashX) * sqSmooth;
     this.squashY += (1 - this.squashY) * sqSmooth;
 
-    // Run animation phase & turbo afterimages
-    if (this.grounded && Math.abs(this.vx) > 25 && !this.crouching) {
-      this.runCycle += (Math.abs(this.vx) / 42) * dt;
+    // Run animation phase & turbo sprint afterimages
+    if (this.grounded && Math.abs(this.vx) > 20 && !this.crouching) {
+      this.runCycle += (Math.abs(this.vx) / 36) * dt;
     } else if (this.grounded) {
       this.runCycle = 0;
     }
 
-    if (Math.abs(this.vx) > PHYSICS.MAX_RUN_SPEED * 0.84 || this.boostTimer > 0) {
+    if (Math.abs(this.vx) >= PHYSICS.SPRINT_MAX_SPEED * 0.9 || this.boostTimer > 0) {
       this.afterimageTimer -= dt;
       if (this.afterimageTimer <= 0) {
-        this.afterimageTimer = 0.045;
+        this.afterimageTimer = 0.055;
         particles.emitAfterimage(
           this.centerX,
           this.centerY,
@@ -301,7 +355,7 @@ export class Player implements PhysicsBody {
       this.takeDamage(1, this.centerX + this.facing * 20, particles, sound, onCameraShake);
     }
 
-    // Weapon firing (supports rapid hold-to-autofire!)
+    // Weapon firing (supports rapid hold-to-autofire)
     if (input.fire && this.fireCooldown <= 0 && this.hurtTimer <= 0.15) {
       const fired = this.fireCurrentWeapon(particles, sound, onCameraShake);
       firedProjectiles.push(...fired);
@@ -348,8 +402,8 @@ export class Player implements PhysicsBody {
     this.onSlope = false;
     this.coyoteTimer = 0;
     this.boostTimer = Math.max(this.boostTimer, boostDuration);
-    this.squashX = 0.72;
-    this.squashY = 1.32;
+    this.squashX = 0.74;
+    this.squashY = 1.28;
   }
 
   takeDamage(
@@ -370,6 +424,7 @@ export class Player implements PhysicsBody {
       this.vx = knockDir * PHYSICS.KNOCKBACK_VX * 0.7;
       this.vy = PHYSICS.KNOCKBACK_VY * 0.65;
       this.grounded = false;
+      this.runHoldTimer = 0;
       sound.playHurt(true);
       particles.emitRing(this.centerX, this.centerY, '#3df8ff', 68, 0.32);
       particles.emitSparks(this.centerX, this.centerY, 14, '#56ffff', 120, 320, 180);
@@ -380,20 +435,21 @@ export class Player implements PhysicsBody {
         '#4bf8ff',
         1.05
       );
-      onCameraShake(5, 0.16);
+      onCameraShake(4.5, 0.16);
       return true;
     }
 
     this.hp = Math.max(0, this.hp - amount);
     this.invulnTimer = PHYSICS.INVULN_DURATION;
-    this.hurtTimer = 0.3;
+    this.hurtTimer = 0.28;
+    this.runHoldTimer = 0;
     this.vx = knockDir * PHYSICS.KNOCKBACK_VX;
     this.vy = PHYSICS.KNOCKBACK_VY;
     this.grounded = false;
     this.setCrouching(false);
     sound.playHurt(false);
     particles.emitSparks(this.centerX, this.centerY, 16, '#ff4568', 110, 290, 420);
-    onCameraShake(8, 0.24);
+    onCameraShake(7, 0.22);
 
     if (this.hp <= 0) {
       this.dead = true;
@@ -442,7 +498,6 @@ export class Player implements PhysicsBody {
     if (!spec.unlimited) {
       this.ammo[this.weapon] = Math.max(0, this.ammo[this.weapon] - 1);
       if (this.ammo[this.weapon] === 0) {
-        // Smooth auto-fallback to Blaster when out of special ammo
         this.weapon = WeaponId.BLASTER;
       }
     }
@@ -463,7 +518,7 @@ export class Player implements PhysicsBody {
         break;
       case WeaponId.RF_MISSILE:
         sound.playMissileLaunch();
-        onCameraShake(3.2, 0.12);
+        onCameraShake(3, 0.12);
         break;
     }
 
@@ -504,13 +559,13 @@ export class Player implements PhysicsBody {
     this.headbandNodes[0].y = anchor.y;
 
     const segLen = 5.8;
-    const windX = -this.facing * (95 + Math.abs(this.vx) * 0.45);
+    const windX = -this.facing * (85 + Math.abs(this.vx) * 0.45);
     for (let i = 1; i < this.headbandNodes.length; i++) {
       const prev = this.headbandNodes[i - 1];
       const cur = this.headbandNodes[i];
-      const wave = Math.sin(this.animTime * 15 - i * 1.1) * (18 + Math.abs(this.vx) * 0.08);
+      const wave = Math.sin(this.animTime * 14 - i * 1.1) * (16 + Math.abs(this.vx) * 0.08);
       cur.x += windX * dt;
-      cur.y += (wave + 24) * dt;
+      cur.y += (wave + 22) * dt;
 
       const dx = cur.x - prev.x;
       const dy = cur.y - prev.y;

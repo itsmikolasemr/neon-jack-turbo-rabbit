@@ -1,4 +1,5 @@
 import { FIXED_DT, MAX_FRAME_DT, PHYSICS, TILE_SIZE } from './constants';
+import { TIMESTEP_CONFIG } from './physicsConfig';
 import { GameScreen } from './types';
 import type { BestRecord, HudState, StageClearSummary } from './types';
 import { Camera } from './Camera';
@@ -51,6 +52,7 @@ export class GameEngine {
   private goalClearTimer = -1;
   private animTime = 0;
   private accumulator = 0;
+  private renderAlpha = 1;
   private lastTimestamp = 0;
   private rafId: number | null = null;
   private hudSyncTimer = 0;
@@ -84,6 +86,7 @@ export class GameEngine {
     const tick = (now: number) => {
       const rawDt = (now - this.lastTimestamp) / 1000;
       this.lastTimestamp = now;
+      // Strict frame delta clamp (max 0.05s) for 60Hz / 120Hz ProMotion / 144Hz consistency
       const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
 
       this.stepFrame(frameDt);
@@ -101,7 +104,6 @@ export class GameEngine {
 
   startLevel(levelId: string): void {
     this.sound.unlock();
-    // Phase 1 ships World 1 Level 1; additional levels plug into this factory in Phase 2
     if (levelId === 'w1-l1') {
       this.level = createWorld1Level1();
     } else {
@@ -136,6 +138,7 @@ export class GameEngine {
       this.setScreen(GameScreen.PAUSED);
     } else if (this.screen === GameScreen.PAUSED) {
       this.input.clearTransient();
+      this.accumulator = 0;
       this.setScreen(GameScreen.PLAYING);
     }
   }
@@ -198,6 +201,7 @@ export class GameEngine {
     this.checkpointsHit = 0;
     this.goalClearTimer = -1;
     this.accumulator = 0;
+    this.renderAlpha = 1;
 
     this.camera.snapTo(this.player.centerX, this.player.centerY, 1, this.level);
   }
@@ -208,39 +212,58 @@ export class GameEngine {
   }
 
   private stepFrame(frameDt: number): void {
-    this.animTime += frameDt;
-
-    // Scenic live showcase on Title / Level Select
-    if (this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT) {
-      const showcaseX = 280 + ((this.animTime * 42) % 1400);
-      this.camera.update(showcaseX, 15.5 * TILE_SIZE, 120, 1, false, this.level, frameDt);
-      for (const pickup of this.pickups) pickup.update(this.animTime);
-      this.particles.update(frameDt);
-      return;
+    // Fixed 60 Hz accumulator for ALL active simulation & camera motion
+    this.accumulator += frameDt;
+    const maxAccum = FIXED_DT * TIMESTEP_CONFIG.MAX_STEPS_PER_FRAME;
+    if (this.accumulator > maxAccum) {
+      this.accumulator = maxAccum;
     }
 
     if (this.screen === GameScreen.PAUSED) {
+      this.accumulator = 0;
+      this.renderAlpha = 1;
       const input = this.input.poll();
       if (input.pausePressed) this.togglePause();
       return;
     }
 
-    if (this.screen !== GameScreen.PLAYING) {
-      this.particles.update(frameDt);
-      return;
-    }
-
-    this.accumulator += frameDt;
-    while (this.accumulator >= FIXED_DT) {
-      this.fixedUpdate(FIXED_DT);
+    let steps = 0;
+    while (this.accumulator >= FIXED_DT && steps < TIMESTEP_CONFIG.MAX_STEPS_PER_FRAME) {
+      this.animTime += FIXED_DT;
       this.accumulator -= FIXED_DT;
-      if (this.screen !== GameScreen.PLAYING) break;
+      steps++;
+
+      if (this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT) {
+        this.camera.capturePrevious();
+        const showcaseX = 280 + ((this.animTime * 34) % 1400);
+        this.camera.update(showcaseX, 15.5 * TILE_SIZE, 60, 1, false, this.level, FIXED_DT);
+        for (const pickup of this.pickups) pickup.update(this.animTime);
+        this.particles.update(FIXED_DT);
+      } else if (this.screen === GameScreen.PLAYING) {
+        this.player.capturePrevious();
+        this.camera.capturePrevious();
+        this.fixedUpdate(FIXED_DT);
+        if (this.screen !== GameScreen.PLAYING) {
+          this.accumulator = 0;
+          break;
+        }
+      } else {
+        this.particles.update(FIXED_DT);
+      }
     }
 
-    this.hudSyncTimer += frameDt;
-    if (this.hudSyncTimer >= 0.06) {
-      this.hudSyncTimer = 0;
-      this.emitHud();
+    // Smooth sub-frame interpolation factor for 120Hz ProMotion & 144Hz monitors
+    this.renderAlpha = this.screen === GameScreen.PLAYING || this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT
+      ? this.accumulator / FIXED_DT
+      : 1;
+    this.camera.setRenderAlpha(this.renderAlpha);
+
+    if (this.screen === GameScreen.PLAYING) {
+      this.hudSyncTimer += frameDt;
+      if (this.hudSyncTimer >= 0.06) {
+        this.hudSyncTimer = 0;
+        this.emitHud();
+      }
     }
   }
 
@@ -562,6 +585,7 @@ export class GameEngine {
       projectiles: this.projectiles,
       particles: this.particles,
       time: this.animTime,
+      renderAlpha: this.renderAlpha,
     });
   }
 }

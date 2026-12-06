@@ -1,37 +1,14 @@
 import { WeaponId } from './types';
 import type { WeaponSpec } from './types';
+import { JUMP_CONFIG, MOVEMENT_CONFIG, TIMESTEP_CONFIG } from './physicsConfig';
 
 export const TILE_SIZE = 48;
-export const FIXED_DT = 1 / 60;
-export const MAX_FRAME_DT = 0.05;
+export const FIXED_DT = TIMESTEP_CONFIG.FIXED_DT;
+export const MAX_FRAME_DT = TIMESTEP_CONFIG.MAX_FRAME_DT;
 
 export const PHYSICS = {
-  GRAVITY: 1950,
-  MAX_FALL_SPEED: 980,
-
-  // High-speed Jazz Jackrabbit momentum tuning
-  GROUND_ACCEL: 2450,
-  GROUND_DECEL: 2250,
-  GROUND_SKID_DECEL: 3900,
-  AIR_ACCEL: 1550,
-  AIR_DECEL: 380,
-  MAX_RUN_SPEED: 465,
-  BOOST_MAX_SPEED: 740,
-  SLOPE_DOWN_ACCEL: 320,
-  SLOPE_UP_DRAG: 95,
-  CROUCH_FRICTION: 1200,
-
-  // Snappy high jump + variable jump cut + forgiveness windows
-  JUMP_VELOCITY: -825,
-  JUMP_CUT_MULTIPLIER: 0.48,
-  COYOTE_TIME: 0.095,
-  JUMP_BUFFER_TIME: 0.115,
-
-  // Springs & Launchers
-  SPRING_UP_VY: -1190,
-  SPRING_DIAG_VX: 660,
-  SPRING_DIAG_VY: -960,
-  BOOST_PAD_SPEED: 700,
+  ...MOVEMENT_CONFIG,
+  ...JUMP_CONFIG,
 
   // Player Dimensions
   PLAYER_WIDTH: 28,
@@ -40,8 +17,8 @@ export const PHYSICS = {
 
   // Combat & Damage
   INVULN_DURATION: 1.5,
-  KNOCKBACK_VX: 250,
-  KNOCKBACK_VY: -410,
+  KNOCKBACK_VX: 210,
+  KNOCKBACK_VY: -380,
   MAX_HP: 5,
   SHIELD_MAX_HITS: 2,
 } as const;

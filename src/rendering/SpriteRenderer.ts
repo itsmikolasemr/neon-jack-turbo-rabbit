@@ -14,11 +14,16 @@ import type { Projectile } from '../entities/Projectile';
  * with dynamic animation, lighting glints, and zero placeholder art.
  */
 export class SpriteRenderer {
-  drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: number): void {
+  drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: number, renderAlpha = 1): void {
     // Invulnerability blink effect
     if (player.invulnTimer > 0 && Math.floor(player.invulnTimer * 18) % 2 === 0) {
       return;
     }
+
+    const interpX = player.prevX + (player.x - player.prevX) * renderAlpha;
+    const interpY = player.prevY + (player.y - player.prevY) * renderAlpha;
+    const deltaX = interpX - player.x;
+    const deltaY = interpY - player.y;
 
     // 1. Draw flowing red headband ribbon in world space behind Jack
     if (player.headbandNodes.length > 1) {
@@ -29,9 +34,9 @@ export class SpriteRenderer {
       ctx.strokeStyle = '#991029';
       ctx.lineWidth = 6.5;
       ctx.beginPath();
-      ctx.moveTo(player.headbandNodes[0].x, player.headbandNodes[0].y + 2);
+      ctx.moveTo(player.headbandNodes[0].x + deltaX, player.headbandNodes[0].y + deltaY + 2);
       for (let i = 1; i < player.headbandNodes.length; i++) {
-        ctx.lineTo(player.headbandNodes[i].x, player.headbandNodes[i].y + 3);
+        ctx.lineTo(player.headbandNodes[i].x + deltaX, player.headbandNodes[i].y + deltaY + 3);
       }
       ctx.stroke();
 
@@ -39,21 +44,21 @@ export class SpriteRenderer {
       ctx.strokeStyle = '#ff284c';
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(player.headbandNodes[0].x, player.headbandNodes[0].y);
+      ctx.moveTo(player.headbandNodes[0].x + deltaX, player.headbandNodes[0].y + deltaY);
       for (let i = 1; i < player.headbandNodes.length; i++) {
-        ctx.lineTo(player.headbandNodes[i].x, player.headbandNodes[i].y);
+        ctx.lineTo(player.headbandNodes[i].x + deltaX, player.headbandNodes[i].y + deltaY);
       }
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Character body transform (anchored at feet center)
-    const footX = player.centerX;
-    const footY = player.y + player.h;
-    const speedRatio = Math.min(1, Math.abs(player.vx) / 420);
+    // 2. Character body transform (anchored at interpolated feet center)
+    const footX = interpX + player.w * 0.5;
+    const footY = interpY + player.h;
+    const speedRatio = Math.min(1, Math.abs(player.vx) / 365);
     const lean = player.grounded
-      ? player.slopeAngle * 0.65 + player.facing * speedRatio * 0.16
-      : player.facing * Math.max(-0.22, Math.min(0.22, player.vy * 0.0003));
+      ? player.slopeAngle * 0.65 + player.facing * speedRatio * 0.14
+      : player.facing * Math.max(-0.2, Math.min(0.2, player.vy * 0.00028));
 
     ctx.save();
     ctx.translate(footX, footY);
@@ -73,7 +78,7 @@ export class SpriteRenderer {
 
     // --- LEGS & SNEAKERS ---
     if (!player.crouching) {
-      if (player.grounded && speedRatio > 0.78) {
+      if (player.grounded && speedRatio > 0.88) {
         // Classic Jazz/Sonic blazing figure-8 speed blur legs!
         ctx.save();
         ctx.strokeStyle = 'rgba(65, 255, 148, 0.55)';
@@ -247,8 +252,8 @@ export class SpriteRenderer {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const pulse = 0.72 + 0.28 * Math.sin(time * 7);
-      const cx = player.centerX;
-      const cy = player.centerY - 2;
+      const cx = interpX + player.w * 0.5;
+      const cy = interpY + player.h * 0.5 - 2;
       const r = 30 + Math.sin(time * 5) * 1.8;
       const grad = ctx.createRadialGradient(cx, cy, r * 0.45, cx, cy, r);
       grad.addColorStop(0, 'rgba(30, 240, 255, 0.04)');

@@ -310,10 +310,10 @@ export function createWorld1Level1(): LevelData {
   // =========================================================================
   const pickups: PickupSpawn[] = [
     // Zone 1 opening gem trail along slope
-    { kind: PickupKind.GEM, tx: 12, ty: 14 },
-    { kind: PickupKind.GEM, tx: 14, ty: 15 },
-    { kind: PickupKind.GEM, tx: 16, ty: 16 },
-    { kind: PickupKind.GEM, tx: 18, ty: 17 },
+    { kind: PickupKind.GEM, tx: 12, ty: 15 },
+    { kind: PickupKind.GEM, tx: 14, ty: 16 },
+    { kind: PickupKind.GEM, tx: 16, ty: 17 },
+    { kind: PickupKind.GEM, tx: 18, ty: 18 },
     // Zone 1 canopy bridge rewards
     { kind: PickupKind.COIN, tx: 22, ty: 14 },
     { kind: PickupKind.AMMO_BOUNCER, tx: 24, ty: 14 },

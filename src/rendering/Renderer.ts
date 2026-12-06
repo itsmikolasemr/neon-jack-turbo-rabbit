@@ -3,6 +3,7 @@ import { TileRenderer } from './TileRenderer';
 import { SpriteRenderer } from './SpriteRenderer';
 import { ParticleKind } from './ParticleSystem';
 import type { ParticleSystem } from './ParticleSystem';
+import { CAMERA_CONFIG } from '../core/physicsConfig';
 import type { Camera } from '../core/Camera';
 import type { LevelData } from '../levels/LevelTypes';
 import type { Player } from '../entities/Player';
@@ -23,11 +24,12 @@ export interface RenderScene {
   projectiles: Projectile[];
   particles: ParticleSystem;
   time: number;
+  renderAlpha: number;
 }
 
 /**
  * Main 60 FPS High-DPI Canvas Compositor.
- * Maintains a responsive widescreen logical resolution across every iPhone & desktop display,
+ * Maintains a zoomed-out widescreen field of view across iPhone & desktop displays,
  * compositing parallax layers, tiles, sprites, particles, dynamic bloom lighting, and speed lines.
  */
 export class Renderer {
@@ -37,8 +39,8 @@ export class Renderer {
   private tiles = new TileRenderer();
   private sprites = new SpriteRenderer();
 
-  logicalWidth = 960;
-  logicalHeight = 540;
+  logicalWidth = 1109;
+  logicalHeight: number = CAMERA_CONFIG.TARGET_LOGICAL_HEIGHT;
   private dpr = 1;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -54,11 +56,11 @@ export class Renderer {
     const cssH = Math.max(240, window.innerHeight);
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Keep consistent playable vertical world framing (~520 logical px) across iPhone SE -> Pro Max -> Desktop
-    const targetLogicalH = 528;
+    // Zoomed-out widescreen vertical framing (~18% wider FOV for iPhone landscape visibility)
+    const targetLogicalH = CAMERA_CONFIG.TARGET_LOGICAL_HEIGHT;
     const aspect = cssW / cssH;
     this.logicalHeight = targetLogicalH;
-    this.logicalWidth = Math.round(targetLogicalH * Math.max(1.25, Math.min(2.35, aspect)));
+    this.logicalWidth = Math.round(targetLogicalH * Math.max(1.25, Math.min(2.4, aspect)));
 
     this.canvas.width = Math.round(cssW * this.dpr);
     this.canvas.height = Math.round(cssH * this.dpr);
@@ -119,7 +121,7 @@ export class Renderer {
 
     // Hero: Neon Jack & Blue Bird Companion
     this.sprites.drawBird(ctx, scene.bird);
-    this.sprites.drawPlayer(ctx, scene.player, scene.time);
+    this.sprites.drawPlayer(ctx, scene.player, scene.time, scene.renderAlpha);
 
     // Projectiles
     for (const proj of scene.projectiles) {
@@ -134,8 +136,8 @@ export class Renderer {
 
     ctx.restore();
 
-    // 3. Screen-space turbo speedlines when Neon Jack hits top speed / boost pads!
-    if (scene.player.speedRatio > 0.88 || scene.player.boostTimer > 0) {
+    // 3. Screen-space turbo speedlines only when hitting Stage-2 turbo sprint or boost pads
+    if (scene.player.speedRatio > 0.92 || scene.player.boostTimer > 0) {
       this.drawSpeedLines(ctx, scene.player.speedRatio, scene.time);
     }
 
