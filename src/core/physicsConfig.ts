@@ -1,5 +1,5 @@
 /**
- * Centralized Movement, Gravity, Two-Stage Sprint, Fixed Timestep, and Camera Configuration.
+ * Centralized Movement, Gravity, Helicopter Ears, Fixed Timestep, and Camera Configuration.
  * All pacing and game-feel values live here so tuning for iPhone & desktop is effortless.
  */
 
@@ -15,7 +15,7 @@ export const TIMESTEP_CONFIG = {
 } as const;
 
 export const MOVEMENT_CONFIG = {
-  /** Controlled Stage-1 base max run speed (px/s) — ~41% slower than original 465 px/s for precise platforming */
+  /** Controlled Stage-1 base max run speed (px/s) for precise platforming */
   BASE_MAX_RUN_SPEED: 275,
   /** Stage-2 turbo sprint top speed (px/s) built smoothly during sustained directional runs */
   SPRINT_MAX_SPEED: 375,
@@ -26,13 +26,13 @@ export const MOVEMENT_CONFIG = {
   /** Decay rate (seconds) for sprint charge when releasing input or turning */
   SPRINT_DECAY_RATE: 3.5,
 
-  /** Horizontal ground acceleration (px/s²) — lowered for fine micro-adjustments on ledges */
+  /** Horizontal ground acceleration (px/s²) */
   GROUND_ACCEL: 1380,
-  /** Horizontal ground deceleration / friction (px/s²) — increased for crisp, non-slippery stops */
+  /** Horizontal ground deceleration / friction (px/s²) */
   GROUND_DECEL: 2850,
   /** Turnaround skid deceleration (px/s²) when reversing direction on ground */
   GROUND_SKID_DECEL: 4200,
-  /** Crouch slide friction (px/s²) so crouching stops cleanly without sliding off platforms */
+  /** Crouch slide friction (px/s²) */
   CROUCH_FRICTION: 1900,
 
   /** Mid-air horizontal acceleration (px/s²) */
@@ -68,45 +68,72 @@ export const JUMP_CONFIG = {
   /** Input buffer window (seconds) to trigger jump immediately upon landing */
   JUMP_BUFFER_TIME: 0.12,
 
-  /** Vertical spring upward velocity (px/s) — reaches ~7.9 tiles for upper canopy routes */
+  /** Vertical spring upward velocity (px/s) */
   SPRING_UP_VY: -1160,
-  /** Diagonal spring horizontal launch velocity (px/s) — cleanly clears Crystal Canyon */
+  /** Diagonal spring horizontal launch velocity (px/s) */
   SPRING_DIAG_VX: 580,
   /** Diagonal spring vertical launch velocity (px/s) */
   SPRING_DIAG_VY: -1020,
 } as const;
 
+export const HELICOPTER_CONFIG = {
+  /** Upward double-jump hop impulse when Helicopter Ears activate (px/s); immediately halts falling */
+  LIFT_VELOCITY: -435,
+  /** Maximum sustained glide duration while holding JUMP (seconds) */
+  MAX_GLIDE_DURATION: 1.8,
+  /** Gravity during initial brief upward lift before settling into hover glide (px/s²) */
+  LIFT_GRAVITY: 1380,
+  /** Heavily reduced gravity while gliding downward with spinning ears (px/s²) */
+  GLIDE_GRAVITY: 380,
+  /** Slow, floaty terminal descent speed while gliding (px/s) */
+  GLIDE_MAX_FALL_SPEED: 110,
+  /** Responsive horizontal steering acceleration while helicopter gliding (px/s²) */
+  GLIDE_AIR_ACCEL: 1350,
+  /** Comfortable horizontal glide speed cap (px/s) */
+  GLIDE_MAX_SPEED: 295,
+  /** Ear rotor spin animation speed (rad/s) */
+  SPIN_SPEED: 42,
+} as const;
+
 export const CAMERA_CONFIG = {
   /**
    * Logical vertical viewport height (px).
-   * Increased ~18% from 528 -> 624 to zoom out for wider field of view on iPhone landscape screens.
+   * Zoomed out ~18% from 528 -> 624 for wider sightlines in iPhone landscape mode.
    */
   TARGET_LOGICAL_HEIGHT: 624,
-  /** Horizontal deadzone half-width around the player (px); total deadzone = 92px */
-  DEADZONE_HALF_WIDTH: 46,
-  /** Vertical deadzone above focus anchor (px) so small hops don't bob the camera */
-  DEADZONE_UP: 44,
-  /** Vertical deadzone below focus anchor (px) */
-  DEADZONE_DOWN: 54,
 
-  /** Subtle base horizontal look-ahead distance in facing direction (px) */
-  LOOK_AHEAD_BASE: 42,
-  /** Additional look-ahead distance smoothly added only while sprinting fast (px) */
-  LOOK_AHEAD_SPRINT_EXTRA: 56,
-  /** Brief grace delay (seconds) after changing facing direction before look-ahead shifts */
-  LOOK_AHEAD_TURN_DELAY: 0.22,
-  /** Look-ahead interpolation rate (lower = smoother, gradual transition without snapping) */
-  LOOK_AHEAD_SMOOTH: 2.1,
+  /** Horizontal deadzone half-width around the player (px); total deadzone = 104px */
+  DEADZONE_HALF_WIDTH: 52,
 
-  /** Soft horizontal camera follow smoothing factor (1/s) */
-  FOLLOW_SMOOTH_X: 4.6,
-  /** Soft vertical camera follow smoothing factor (1/s) */
-  FOLLOW_SMOOTH_Y: 3.4,
+  /** Heavily smoothed velocity filter rate (1/s) — eliminates turnaround camera whip completely */
+  VELOCITY_SMOOTH_RATE: 1.75,
+  /** Maximum horizontal velocity-based look-ahead bias (px) — strictly 0 when standing or turning */
+  MAX_LOOK_AHEAD: 68,
+
+  /** Calm horizontal camera smoothing factor (1/s) */
+  FOLLOW_SMOOTH_X: 4.2,
+  /** Hard horizontal camera speed clamp (px/s) so viewport can never whip or jerk abruptly */
+  MAX_CAMERA_SPEED_X: 450,
+
+  /** Calm vertical camera follow rate when grounded on a platform (1/s) */
+  FOLLOW_GROUND_Y: 4.0,
+  /** Gentle vertical camera follow rate when airborne beyond vertical deadzone (1/s) */
+  FOLLOW_AIR_Y: 2.6,
+  /** Stronger vertical follow rate when falling rapidly so pits/platforms stay readable (1/s) */
+  FOLLOW_FAST_FALL_Y: 6.2,
+  /** Downward velocity threshold (px/s) considered a fast fall for vertical camera tracking */
+  FAST_FALL_THRESHOLD: 440,
+  /** Airborne upward deadzone (px) so normal jumps do not bob the camera vertically */
+  AIR_DEADZONE_UP: 118,
+  /** Airborne downward deadzone (px) before vertical tracking kicks in */
+  AIR_DEADZONE_DOWN: 72,
+  /** Hard vertical camera speed clamp (px/s) */
+  MAX_CAMERA_SPEED_Y: 480,
 
   /** Slight downward camera offset when crouching (px) */
-  CROUCH_PEEK_OFFSET: 32,
+  CROUCH_PEEK_OFFSET: 30,
   /** Crouch vertical offset smoothing factor */
-  CROUCH_SMOOTH: 2.8,
-  /** Vertical player framing anchor ratio (0.5 = center, >0.5 places player slightly lower for sky visibility) */
-  VERTICAL_ANCHOR_RATIO: 0.56,
+  CROUCH_SMOOTH: 2.6,
+  /** Vertical player framing anchor ratio */
+  VERTICAL_ANCHOR_RATIO: 0.57,
 } as const;

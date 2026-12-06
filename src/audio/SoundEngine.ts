@@ -105,6 +105,75 @@ export class SoundEngine {
     osc.stop(t + 0.14);
   }
 
+  playHelicopterStart(): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    const osc = this.ctx!.createOscillator();
+    const g = this.ctx!.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(760, t + 0.09);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(g).connect(this.sfxGain!);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
+
+  /** Soft rhythmic air-flutter pulse played periodically while Helicopter Ears are spinning */
+  playHelicopterWhir(phaseIndex: number): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    // Soft low-passed noise swoosh + warm airy sine puff
+    if (this.noiseBuffer) {
+      const src = this.ctx!.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx!.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(phaseIndex % 2 === 0 ? 520 : 640, t);
+      filter.Q.value = 2.6;
+      const g = this.ctx!.createGain();
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      src.connect(filter).connect(g).connect(this.sfxGain!);
+      src.start(t);
+      src.stop(t + 0.065);
+    }
+
+    const osc = this.ctx!.createOscillator();
+    const og = this.ctx!.createGain();
+    osc.type = 'triangle';
+    const base = phaseIndex % 2 === 0 ? 210 : 245;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.25, t + 0.045);
+    og.gain.setValueAtTime(0.065, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.connect(og).connect(this.sfxGain!);
+    osc.start(t);
+    osc.stop(t + 0.06);
+  }
+
+  playCrateHit(isCrystal = false): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    this.playTone(isCrystal ? 1120 : 210, isCrystal ? 'triangle' : 'square', t, 0.06, 0.16);
+  }
+
+  playCrateBreak(isCrystal = false): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    if (isCrystal) {
+      this.playTone(880, 'triangle', t, 0.08, 0.18);
+      this.playTone(1320, 'sine', t + 0.03, 0.12, 0.18);
+      this.playTone(1760, 'sine', t + 0.06, 0.14, 0.14);
+      this.playNoiseBurst(0.14, 3400, 0.15);
+    } else {
+      this.playTone(190, 'sawtooth', t, 0.11, 0.22);
+      this.playTone(115, 'square', t + 0.03, 0.12, 0.18);
+      this.playNoiseBurst(0.16, 980, 0.22);
+    }
+  }
+
   playSpring(diagonal = false): void {
     if (!this.ready()) return;
     const t = this.ctx!.currentTime;

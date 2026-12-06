@@ -1,4 +1,5 @@
 import { PHYSICS, WEAPONS } from '../core/constants';
+import { HELICOPTER_CONFIG } from '../core/physicsConfig';
 import { WEAPON_ORDER, WeaponId } from '../core/types';
 import type { InputSnapshot, Vec2 } from '../core/types';
 import type { LevelData } from '../levels/LevelTypes';
@@ -54,8 +55,17 @@ export class Player implements PhysicsBody {
 
   // Two-stage speed curve state (controlled run -> gradual turbo sprint)
   runHoldTimer = 0;
-  sprintFactor = 0; // 0 = base run, 1 = full turbo sprint
+  sprintFactor = 0;
   private lastRunDir: -1 | 0 | 1 = 0;
+
+  // Signature Helicopter Ears state (double-jump lift + hold-to-glide up to 1.8s)
+  helicopterAvailable = true;
+  isHelicoptering = false;
+  helicopterTimer = 0;
+  helicopterSpinPhase = 0;
+  private helicopterWhirTimer = 0;
+  private helicopterWhirTick = 0;
+  private helicopterParticleTimer = 0;
 
   // Animation state
   animTime = 0;
@@ -122,6 +132,10 @@ export class Player implements PhysicsBody {
     this.runHoldTimer = 0;
     this.sprintFactor = 0;
     this.lastRunDir = 0;
+    this.helicopterAvailable = true;
+    this.isHelicoptering = false;
+    this.helicopterTimer = 0;
+    this.helicopterSpinPhase = 0;
     this.dead = false;
     this.squashX = 1;
     this.squashY = 1;
@@ -138,6 +152,12 @@ export class Player implements PhysicsBody {
 
   get speedRatio(): number {
     return Math.min(1.4, Math.abs(this.vx) / PHYSICS.SPRINT_MAX_SPEED);
+  }
+
+  get helicopterRemainingRatio(): number {
+    return this.isHelicoptering
+      ? Math.max(0, this.helicopterTimer / HELICOPTER_CONFIG.MAX_GLIDE_DURATION)
+      : 0;
   }
 
   update(
@@ -182,20 +202,26 @@ export class Player implements PhysicsBody {
     this.setCrouching(wantsCrouch);
     this.aimingUp = input.up && !this.crouching;
 
-    // Coyote time & jump buffering
+    // Coyote time & helicopter availability reset on ground
     if (this.grounded) {
       this.coyoteTimer = PHYSICS.COYOTE_TIME;
+      this.helicopterAvailable = true;
+      this.isHelicoptering = false;
+      this.helicopterTimer = 0;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
+    // Jump press handling: drop-through bridge, buffered primary jump, OR airborne Helicopter Ears!
     if (input.jumpPressed) {
-      // Down + Jump on a wooden bridge drops through smoothly
       if (input.down && this.onBridge) {
         this.dropBridgeTimer = 0.22;
         this.grounded = false;
         this.coyoteTimer = 0;
         this.y += 4;
+      } else if (!this.grounded && this.coyoteTimer <= 0 && this.helicopterAvailable && this.hurtTimer <= 0.1) {
+        // Activate signature HELICOPTER EARS (double-jump upward lift + hold-to-glide!)
+        this.activateHelicopter(particles, sound);
       } else {
         this.jumpBufferTimer = PHYSICS.JUMP_BUFFER_TIME;
       }
@@ -204,8 +230,6 @@ export class Player implements PhysicsBody {
     }
 
     // --- TWO-STAGE SPEED CURVE ---
-    // Stage 1 (0..SPRINT_DELAY_SECONDS): crisp controlled base run for precise platforming.
-    // Stage 2 (sustained directional hold on ground/slopes): smooth ease-in to faster sprint.
     const maxHoldTime = PHYSICS.SPRINT_DELAY_SECONDS + PHYSICS.SPRINT_RAMP_SECONDS;
     if (this.hurtTimer > 0.1 || this.crouching || moveDir === 0) {
       this.runHoldTimer = Math.max(0, this.runHoldTimer - PHYSICS.SPRINT_DECAY_RATE * dt);
@@ -213,7 +237,6 @@ export class Player implements PhysicsBody {
         this.lastRunDir = 0;
       }
     } else if (moveDir !== this.lastRunDir && this.lastRunDir !== 0) {
-      // Reversing direction immediately resets sprint buildup so turning on ledges stays controlled
       this.runHoldTimer = 0;
       this.lastRunDir = moveDir;
     } else {
@@ -231,14 +254,17 @@ export class Player implements PhysicsBody {
       0,
       Math.min(1, (this.runHoldTimer - PHYSICS.SPRINT_DELAY_SECONDS) / PHYSICS.SPRINT_RAMP_SECONDS)
     );
-    // Smoothstep ease-in/out for natural acceleration into turbo sprint
     this.sprintFactor = rawSprintT * rawSprintT * (3 - 2 * rawSprintT);
     const currentRunCap =
       PHYSICS.BASE_MAX_RUN_SPEED +
       (PHYSICS.SPRINT_MAX_SPEED - PHYSICS.BASE_MAX_RUN_SPEED) * this.sprintFactor;
-    const topSpeed = this.boostTimer > 0 ? PHYSICS.BOOST_MAX_SPEED : currentRunCap;
+    const topSpeed = this.boostTimer > 0
+      ? PHYSICS.BOOST_MAX_SPEED
+      : this.isHelicoptering
+        ? Math.max(HELICOPTER_CONFIG.GLIDE_MAX_SPEED, currentRunCap)
+        : currentRunCap;
 
-    // Horizontal momentum acceleration / crisp stopping friction
+    // Horizontal momentum acceleration / crisp stopping friction / responsive Helicopter steering
     if (this.hurtTimer <= 0.1) {
       if (this.crouching) {
         const decel = PHYSICS.CROUCH_FRICTION * dt;
@@ -250,7 +276,9 @@ export class Player implements PhysicsBody {
           ? reversing
             ? PHYSICS.GROUND_SKID_DECEL
             : PHYSICS.GROUND_ACCEL
-          : PHYSICS.AIR_ACCEL;
+          : this.isHelicoptering
+            ? HELICOPTER_CONFIG.GLIDE_AIR_ACCEL
+            : PHYSICS.AIR_ACCEL;
 
         if (reversing && this.grounded && Math.abs(this.vx) > 190) {
           this.skidDustTimer -= dt;
@@ -260,7 +288,6 @@ export class Player implements PhysicsBody {
           }
         }
 
-        // Preserve speed above run cap gently during boost pads & diagonal spring launches
         if (Math.sign(this.vx) === moveDir && Math.abs(this.vx) > topSpeed) {
           const decay = this.boostTimer > 0 ? 280 : 640;
           this.vx -= Math.sign(this.vx) * Math.min(Math.abs(this.vx) - topSpeed, decay * dt);
@@ -271,13 +298,14 @@ export class Player implements PhysicsBody {
           }
         }
       } else {
-        const decel = (this.grounded ? PHYSICS.GROUND_DECEL : PHYSICS.AIR_DECEL) * dt;
+        const airStop = this.isHelicoptering ? PHYSICS.AIR_DECEL * 1.35 : PHYSICS.AIR_DECEL;
+        const decel = (this.grounded ? PHYSICS.GROUND_DECEL : airStop) * dt;
         if (Math.abs(this.vx) <= decel) this.vx = 0;
         else this.vx -= Math.sign(this.vx) * decel;
       }
     }
 
-    // Slope momentum influence (smooth downhill assist without runaway speed)
+    // Slope momentum influence
     if (this.grounded && this.onSlope && !this.crouching) {
       const slopePush = this.slopeGrad * PHYSICS.SLOPE_DOWN_ACCEL * dt;
       if (Math.abs(this.vx) > 45) {
@@ -290,7 +318,7 @@ export class Player implements PhysicsBody {
       }
     }
 
-    // Execute buffered jump
+    // Execute buffered primary ground jump
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       this.setCrouching(false);
       this.vy = PHYSICS.JUMP_VELOCITY;
@@ -304,25 +332,60 @@ export class Player implements PhysicsBody {
       sound.playJump();
     }
 
-    // Variable jump height cut when releasing jump early
-    if (!input.jump && this.vy < -240 && this.boostTimer <= 0) {
+    // Update active Helicopter Ears glide (cancels immediately on JUMP release or timer expiry)
+    if (this.isHelicoptering) {
+      if (!input.jump || this.helicopterTimer <= 0 || this.hurtTimer > 0.1 || this.hitCeiling) {
+        this.isHelicoptering = false;
+      } else {
+        this.helicopterTimer = Math.max(0, this.helicopterTimer - dt);
+        this.helicopterSpinPhase += HELICOPTER_CONFIG.SPIN_SPEED * dt;
+
+        // Swirling wind sparkles beneath the spinning ears
+        this.helicopterParticleTimer -= dt;
+        if (this.helicopterParticleTimer <= 0) {
+          this.helicopterParticleTimer = 0.055;
+          particles.emitHelicopterSwirl(this.centerX, this.y - 4, false);
+        }
+
+        // Soft rhythmic whirring/fluttering sound effect
+        this.helicopterWhirTimer -= dt;
+        if (this.helicopterWhirTimer <= 0) {
+          this.helicopterWhirTimer = 0.08;
+          sound.playHelicopterWhir(this.helicopterWhirTick++);
+        }
+      }
+    }
+
+    // Variable primary jump height cut when releasing JUMP early (not during Helicopter)
+    if (!this.isHelicoptering && !input.jump && this.vy < -240 && this.boostTimer <= 0) {
       this.vy *= Math.pow(PHYSICS.JUMP_CUT_MULTIPLIER, dt * 15);
     }
 
-    // Snappy, readable gravity (slightly firmer on descent for crisp landings)
-    const grav = this.vy > 0 ? PHYSICS.GRAVITY * PHYSICS.FALL_GRAVITY_MULTIPLIER : PHYSICS.GRAVITY;
-    this.vy = Math.min(PHYSICS.MAX_FALL_SPEED, this.vy + grav * dt);
+    // Gravity (Helicopter Ears uses gentle lift -> floaty glide capped fall speed)
+    if (this.isHelicoptering) {
+      const hGrav =
+        this.vy < -40 ? HELICOPTER_CONFIG.LIFT_GRAVITY : HELICOPTER_CONFIG.GLIDE_GRAVITY;
+      this.vy = Math.min(HELICOPTER_CONFIG.GLIDE_MAX_FALL_SPEED, this.vy + hGrav * dt);
+    } else {
+      const grav =
+        this.vy > 0 ? PHYSICS.GRAVITY * PHYSICS.FALL_GRAVITY_MULTIPLIER : PHYSICS.GRAVITY;
+      this.vy = Math.min(PHYSICS.MAX_FALL_SPEED, this.vy + grav * dt);
+    }
 
     // Move & resolve terrain/slope/bridge collisions
     const wasGrounded = this.grounded;
     const preVy = this.vy;
     moveAndCollide(this, level, dt, this.dropBridgeTimer > 0);
 
-    // Landing impact juice
-    if (!wasGrounded && this.grounded && preVy > 220) {
-      this.squashX = 1.2;
-      this.squashY = 0.82;
-      particles.emitDust(this.centerX, this.y + this.h, 0, 5);
+    // Landing resets Helicopter Ears & adds impact dust
+    if (!wasGrounded && this.grounded) {
+      this.helicopterAvailable = true;
+      this.isHelicoptering = false;
+      if (preVy > 220) {
+        this.squashX = 1.2;
+        this.squashY = 0.82;
+        particles.emitDust(this.centerX, this.y + this.h, 0, 5);
+      }
     }
 
     // Springy squash & stretch return
@@ -355,7 +418,7 @@ export class Player implements PhysicsBody {
       this.takeDamage(1, this.centerX + this.facing * 20, particles, sound, onCameraShake);
     }
 
-    // Weapon firing (supports rapid hold-to-autofire)
+    // Weapon firing (supports rapid hold-to-autofire even while gliding!)
     if (input.fire && this.fireCooldown <= 0 && this.hurtTimer <= 0.15) {
       const fired = this.fireCurrentWeapon(particles, sound, onCameraShake);
       firedProjectiles.push(...fired);
@@ -365,6 +428,22 @@ export class Player implements PhysicsBody {
     this.updateHeadband(dt);
 
     return firedProjectiles;
+  }
+
+  private activateHelicopter(particles: ParticleSystem, sound: SoundEngine): void {
+    this.setCrouching(false);
+    this.helicopterAvailable = false;
+    this.isHelicoptering = true;
+    this.helicopterTimer = HELICOPTER_CONFIG.MAX_GLIDE_DURATION;
+    this.helicopterSpinPhase = 0;
+    this.helicopterWhirTimer = 0.06;
+    this.helicopterWhirTick = 0;
+    this.helicopterParticleTimer = 0.02;
+    this.vy = HELICOPTER_CONFIG.LIFT_VELOCITY;
+    this.squashX = 0.85;
+    this.squashY = 1.18;
+    particles.emitHelicopterSwirl(this.centerX, this.y - 4, true);
+    sound.playHelicopterStart();
   }
 
   cycleWeapon(sound: SoundEngine): void {
@@ -394,6 +473,7 @@ export class Player implements PhysicsBody {
     this.shieldHits = PHYSICS.SHIELD_MAX_HITS;
   }
 
+  /** Springboards reset Helicopter Ears so chained aerial combos feel amazing! */
   launch(vx: number | null, vy: number, boostDuration = 0.36): void {
     this.setCrouching(false);
     if (vx !== null) this.vx = vx;
@@ -401,6 +481,9 @@ export class Player implements PhysicsBody {
     this.grounded = false;
     this.onSlope = false;
     this.coyoteTimer = 0;
+    this.helicopterAvailable = true;
+    this.isHelicoptering = false;
+    this.helicopterTimer = 0;
     this.boostTimer = Math.max(this.boostTimer, boostDuration);
     this.squashX = 0.74;
     this.squashY = 1.28;
@@ -416,6 +499,7 @@ export class Player implements PhysicsBody {
     if (this.invulnTimer > 0 || this.dead) return false;
 
     const knockDir = this.centerX < sourceX ? -1 : 1;
+    this.isHelicoptering = false;
 
     // Energy shield absorbs hits cleanly before HP takes damage
     if (this.shieldHits > 0) {
@@ -560,12 +644,13 @@ export class Player implements PhysicsBody {
 
     const segLen = 5.8;
     const windX = -this.facing * (85 + Math.abs(this.vx) * 0.45);
+    const downDraft = this.isHelicoptering ? 75 : 22;
     for (let i = 1; i < this.headbandNodes.length; i++) {
       const prev = this.headbandNodes[i - 1];
       const cur = this.headbandNodes[i];
       const wave = Math.sin(this.animTime * 14 - i * 1.1) * (16 + Math.abs(this.vx) * 0.08);
       cur.x += windX * dt;
-      cur.y += (wave + 22) * dt;
+      cur.y += (wave + downDraft) * dt;
 
       const dx = cur.x - prev.x;
       const dy = cur.y - prev.y;

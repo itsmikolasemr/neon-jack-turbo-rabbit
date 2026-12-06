@@ -11,7 +11,7 @@ export const TileType = {
   SLOPE_UP_LOW: 7,      // Gentle ascending right first half (0 -> 24)
   SLOPE_UP_HIGH: 8,     // Gentle ascending right second half (24 -> 48)
   SLOPE_DOWN_HIGH: 9,   // Gentle descending right first half (48 -> 24)
-  SLOPE_DOWN_LOW: 10,   // Gentle descending right second half (24 -> 0)
+  SLOPE_DOWN_LOW: 10,   // Gentle descending right second half (24 -> 48)
   SPIKES: 11,           // Glowing crystal hazard spikes
   WATERFALL_BG: 12,     // Non-solid animated waterfall decoration
   CRYSTAL_DECO: 13,     // Non-solid glowing decorative turquoise crystal spire
@@ -57,6 +57,21 @@ export const PropKind = {
 } as const;
 export type PropKind = (typeof PropKind)[keyof typeof PropKind];
 
+export const DecorKind = {
+  CRYSTAL_CLUSTER: 'crystal_cluster',
+  MOSSY_PILLAR: 'mossy_pillar',
+  HANGING_VINE: 'hanging_vine',
+  EXOTIC_FLOWER: 'exotic_flower',
+  FOLIAGE_MASK: 'foliage_mask', // Foreground lush ferns concealing hidden alcoves (fades when player enters!)
+} as const;
+export type DecorKind = (typeof DecorKind)[keyof typeof DecorKind];
+
+export const DestructibleKind = {
+  CRATE: 'crate',
+  MONITOR: 'monitor',
+} as const;
+export type DestructibleKind = (typeof DestructibleKind)[keyof typeof DestructibleKind];
+
 export interface EnemySpawn {
   kind: EnemyKind;
   tx: number;
@@ -80,6 +95,23 @@ export interface PropSpawn {
   id?: string;
 }
 
+export interface DecorSpawn {
+  kind: DecorKind;
+  tx: number;
+  ty: number;
+  scale?: number;
+  variant?: number;
+  widthTiles?: number;
+  heightTiles?: number;
+}
+
+export interface DestructibleSpawn {
+  kind: DestructibleKind;
+  tx: number;
+  ty: number;
+  reward: PickupKind;
+}
+
 export interface LevelData {
   id: string;
   worldIndex: number;
@@ -95,6 +127,8 @@ export interface LevelData {
   enemies: EnemySpawn[];
   pickups: PickupSpawn[];
   props: PropSpawn[];
+  decor: DecorSpawn[];
+  destructibles: DestructibleSpawn[];
 }
 
 export interface WorldInfo {

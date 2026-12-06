@@ -12,6 +12,7 @@ import { BirdCompanion } from '../entities/Companion';
 import { Enemy } from '../entities/Enemy';
 import { Pickup } from '../entities/Pickup';
 import { InteractiveProp } from '../entities/Interactive';
+import { Destructible } from '../entities/Destructible';
 import { ProjectileKind, updateProjectile } from '../entities/Projectile';
 import type { Projectile } from '../entities/Projectile';
 import { PickupKind } from '../levels/LevelTypes';
@@ -42,6 +43,7 @@ export class GameEngine {
   private enemies: Enemy[] = [];
   private pickups: Pickup[] = [];
   private props: InteractiveProp[] = [];
+  private destructibles: Destructible[] = [];
   private projectiles: Projectile[] = [];
 
   private score = 0;
@@ -53,6 +55,7 @@ export class GameEngine {
   private animTime = 0;
   private accumulator = 0;
   private renderAlpha = 1;
+  private lastFrameDt = FIXED_DT;
   private lastTimestamp = 0;
   private rafId: number | null = null;
   private hudSyncTimer = 0;
@@ -72,7 +75,7 @@ export class GameEngine {
 
     const vp = this.renderer.resize();
     this.camera.setViewport(vp.width, vp.height);
-    this.camera.snapTo(this.player.centerX, this.player.centerY, this.player.facing, this.level);
+    this.camera.snapTo(this.player.centerX, this.player.centerY, this.level);
 
     window.addEventListener('resize', () => {
       const dims = this.renderer.resize();
@@ -86,8 +89,8 @@ export class GameEngine {
     const tick = (now: number) => {
       const rawDt = (now - this.lastTimestamp) / 1000;
       this.lastTimestamp = now;
-      // Strict frame delta clamp (max 0.05s) for 60Hz / 120Hz ProMotion / 144Hz consistency
       const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+      this.lastFrameDt = frameDt;
 
       this.stepFrame(frameDt);
       this.render();
@@ -193,8 +196,13 @@ export class GameEngine {
     this.enemies = level.enemies.map((s) => new Enemy(s));
     this.pickups = level.pickups.map((s) => new Pickup(s));
     this.props = level.props.map((s, idx) => new InteractiveProp(s, idx));
+    this.destructibles = level.destructibles.map((s) => new Destructible(s));
 
-    this.totalGems = this.pickups.filter((p) => p.kind === PickupKind.GEM).length;
+    // Count loose gems + hidden gem triads inside destructible crates/monitors
+    const looseGems = this.pickups.filter((p) => p.kind === PickupKind.GEM).length;
+    const hiddenGemSets =
+      this.destructibles.filter((d) => d.reward === PickupKind.GEM).length * 3;
+    this.totalGems = looseGems + hiddenGemSets;
     this.gemsCollected = 0;
     this.score = 0;
     this.elapsedTime = 0;
@@ -203,7 +211,7 @@ export class GameEngine {
     this.accumulator = 0;
     this.renderAlpha = 1;
 
-    this.camera.snapTo(this.player.centerX, this.player.centerY, 1, this.level);
+    this.camera.snapTo(this.player.centerX, this.player.centerY, this.level);
   }
 
   private setScreen(next: GameScreen): void {
@@ -212,7 +220,6 @@ export class GameEngine {
   }
 
   private stepFrame(frameDt: number): void {
-    // Fixed 60 Hz accumulator for ALL active simulation & camera motion
     this.accumulator += frameDt;
     const maxAccum = FIXED_DT * TIMESTEP_CONFIG.MAX_STEPS_PER_FRAME;
     if (this.accumulator > maxAccum) {
@@ -235,9 +242,9 @@ export class GameEngine {
 
       if (this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT) {
         this.camera.capturePrevious();
-        const showcaseX = 280 + ((this.animTime * 34) % 1400);
-        this.camera.update(showcaseX, 15.5 * TILE_SIZE, 60, 1, false, this.level, FIXED_DT);
-        for (const pickup of this.pickups) pickup.update(this.animTime);
+        const showcaseX = 320 + ((this.animTime * 34) % 1600);
+        this.camera.update(showcaseX, 15.5 * TILE_SIZE, 34, 0, true, false, this.level, FIXED_DT);
+        for (const pickup of this.pickups) pickup.update(this.animTime, FIXED_DT);
         this.particles.update(FIXED_DT);
       } else if (this.screen === GameScreen.PLAYING) {
         this.player.capturePrevious();
@@ -252,10 +259,12 @@ export class GameEngine {
       }
     }
 
-    // Smooth sub-frame interpolation factor for 120Hz ProMotion & 144Hz monitors
-    this.renderAlpha = this.screen === GameScreen.PLAYING || this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT
-      ? this.accumulator / FIXED_DT
-      : 1;
+    this.renderAlpha =
+      this.screen === GameScreen.PLAYING ||
+      this.screen === GameScreen.TITLE ||
+      this.screen === GameScreen.LEVEL_SELECT
+        ? this.accumulator / FIXED_DT
+        : 1;
     this.camera.setRenderAlpha(this.renderAlpha);
 
     if (this.screen === GameScreen.PLAYING) {
@@ -321,7 +330,7 @@ export class GameEngine {
       );
       if (!this.player.dead) {
         this.player.respawnAtCheckpoint();
-        this.camera.snapTo(this.player.centerX, this.player.centerY, 1, this.level);
+        this.camera.snapTo(this.player.centerX, this.player.centerY, this.level);
       }
     }
 
@@ -344,7 +353,18 @@ export class GameEngine {
     // 3. Update Interactive Props (springs, boost pads, checkpoints, goal)
     for (const prop of this.props) {
       prop.update(dt);
-      if (aabbOverlap(this.player.x, this.player.y, this.player.w, this.player.h, prop.x, prop.y, prop.w, prop.h)) {
+      if (
+        aabbOverlap(
+          this.player.x,
+          this.player.y,
+          this.player.w,
+          this.player.h,
+          prop.x,
+          prop.y,
+          prop.w,
+          prop.h
+        )
+      ) {
         const res = prop.interact(this.player, this.particles, this.sound, (i, d) =>
           this.camera.shake(i, d)
         );
@@ -357,10 +377,16 @@ export class GameEngine {
       }
     }
 
-    // 4. Update & Collect Pickups
+    // 4. Update Destructible Crates & Crystal Monitors
+    for (const d of this.destructibles) {
+      if (!d.broken) d.update(dt);
+    }
+
+    // 5. Update & Collect Pickups
     for (const pickup of this.pickups) {
       if (pickup.collected) continue;
-      pickup.update(this.animTime);
+      pickup.update(this.animTime, dt);
+      if (pickup.collectDelay > 0) continue;
       if (
         circleRectOverlap(
           pickup.x,
@@ -378,7 +404,7 @@ export class GameEngine {
       }
     }
 
-    // 5. Update Robotic Turtles & Player Contact
+    // 6. Update Robotic Turtles & Player Contact
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       const enemyShot = enemy.update(this.player, this.level, this.particles, dt);
@@ -408,7 +434,7 @@ export class GameEngine {
       }
     }
 
-    // 6. Update Projectiles & Combat Collisions
+    // 7. Update Projectiles & Combat Collisions (Enemies + Destructible Crates/Monitors)
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i];
       const step = updateProjectile(proj, this.level, this.particles, this.sound, dt);
@@ -424,18 +450,12 @@ export class GameEngine {
 
       if (proj.fromPlayer) {
         let removeNow = false;
+
+        // Check enemies
         for (const enemy of this.enemies) {
           if (!enemy.alive || proj.hitIds.has(enemy.id)) continue;
           if (
-            circleRectOverlap(
-              proj.x,
-              proj.y,
-              proj.radius,
-              enemy.x,
-              enemy.y,
-              enemy.w,
-              enemy.h
-            )
+            circleRectOverlap(proj.x, proj.y, proj.radius, enemy.x, enemy.y, enemy.w, enemy.h)
           ) {
             proj.hitIds.add(enemy.id);
             const killed = enemy.takeDamage(proj.damage, this.particles, this.sound);
@@ -459,6 +479,37 @@ export class GameEngine {
             }
           }
         }
+
+        // Check destructible Crates & Crystal Monitors
+        if (!removeNow) {
+          for (const d of this.destructibles) {
+            if (d.broken || proj.hitIds.has(d.id)) continue;
+            if (circleRectOverlap(proj.x, proj.y, proj.radius, d.x, d.y, d.w, d.h)) {
+              proj.hitIds.add(d.id);
+              const popped = d.takeDamage(proj.damage, this.particles, this.sound);
+              if (popped.length > 0) {
+                this.pickups.push(...popped);
+                this.score += 50;
+                this.camera.shake(2.6, 0.1);
+              }
+
+              if (proj.kind === ProjectileKind.RF_MISSILE) {
+                this.particles.emitExplosion(proj.x, proj.y, true, '#ff486c');
+                this.sound.playExplosion(true);
+                this.camera.shake(5, 0.16);
+                this.applySplashDamage(proj.x, proj.y, proj.splashRadius, proj.damage * 0.7);
+                removeNow = true;
+                break;
+              }
+
+              if (!proj.pierce) {
+                removeNow = true;
+                break;
+              }
+            }
+          }
+        }
+
         if (removeNow) {
           this.projectiles.splice(i, 1);
         }
@@ -488,13 +539,14 @@ export class GameEngine {
       }
     }
 
-    // 7. Update Particles & Dynamic Look-Ahead Camera
+    // 8. Update Particles & Calm Velocity-Biased Camera (NO facing snap!)
     this.particles.update(dt);
     this.camera.update(
       this.player.centerX,
       this.player.centerY,
       this.player.vx,
-      this.player.facing,
+      this.player.vy,
+      this.player.grounded,
       this.player.crouching,
       this.level,
       dt
@@ -516,6 +568,18 @@ export class GameEngine {
         if (killed) this.score += enemy.scoreValue;
       }
     }
+
+    for (const d of this.destructibles) {
+      if (d.broken) continue;
+      const dist = Math.hypot(d.centerX - x, d.centerY - y);
+      if (dist <= radius + 16) {
+        const popped = d.takeDamage(damage, this.particles, this.sound);
+        if (popped.length > 0) {
+          this.pickups.push(...popped);
+          this.score += 50;
+        }
+      }
+    }
   }
 
   private completeStage(): void {
@@ -526,11 +590,11 @@ export class GameEngine {
     const totalScore = this.score + gemBonus + timeBonus + healthBonus;
 
     let rank: 'S' | 'A' | 'B' | 'C' = 'C';
-    if (totalScore >= 8200 && this.elapsedTime <= this.level.parTime * 1.2) {
+    if (totalScore >= 8600 && this.elapsedTime <= this.level.parTime * 1.25) {
       rank = 'S';
-    } else if (totalScore >= 5800) {
+    } else if (totalScore >= 6000) {
       rank = 'A';
-    } else if (totalScore >= 3600) {
+    } else if (totalScore >= 3800) {
       rank = 'B';
     }
 
@@ -582,9 +646,11 @@ export class GameEngine {
       enemies: this.enemies,
       pickups: this.pickups,
       props: this.props,
+      destructibles: this.destructibles,
       projectiles: this.projectiles,
       particles: this.particles,
       time: this.animTime,
+      dt: this.lastFrameDt,
       renderAlpha: this.renderAlpha,
     });
   }

@@ -16,6 +16,11 @@ export class Pickup {
   collected = false;
   bobPhase: number;
 
+  // Optional pop-out bounce animation when revealed from a shattered Crate or Crystal Monitor
+  private popVy = 0;
+  private popping = false;
+  collectDelay = 0;
+
   constructor(spawn: PickupSpawn) {
     this.kind = spawn.kind;
     this.x = spawn.tx * TILE_SIZE + TILE_SIZE * 0.5;
@@ -30,8 +35,33 @@ export class Pickup {
     this.bobPhase = (spawn.tx * 0.7 + spawn.ty * 0.4) % (Math.PI * 2);
   }
 
-  update(time: number): void {
+  static createPopped(kind: PickupKind, worldX: number, worldY: number): Pickup {
+    const p = new Pickup({ kind, tx: 0, ty: 0 });
+    p.x = worldX;
+    p.y = worldY;
+    p.baseY = worldY - 8;
+    p.popVy = -260;
+    p.popping = true;
+    p.collectDelay = 0.14;
+    p.bobPhase = Math.random() * Math.PI * 2;
+    return p;
+  }
+
+  update(time: number, dt = 1 / 60): void {
     if (this.collected) return;
+    if (this.collectDelay > 0) {
+      this.collectDelay = Math.max(0, this.collectDelay - dt);
+    }
+    if (this.popping) {
+      this.popVy += 920 * dt;
+      this.y += this.popVy * dt;
+      if (this.y >= this.baseY && this.popVy > 0) {
+        this.y = this.baseY;
+        this.popping = false;
+        this.popVy = 0;
+      }
+      return;
+    }
     this.y = this.baseY + Math.sin(time * 4.2 + this.bobPhase) * 5;
   }
 

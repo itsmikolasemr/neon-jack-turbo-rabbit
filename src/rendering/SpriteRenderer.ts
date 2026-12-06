@@ -1,10 +1,11 @@
 import { WEAPONS } from '../core/constants';
-import { EnemyKind, PickupKind, PropKind } from '../levels/LevelTypes';
+import { DestructibleKind, EnemyKind, PickupKind, PropKind } from '../levels/LevelTypes';
 import type { Player } from '../entities/Player';
 import type { Enemy } from '../entities/Enemy';
 import type { BirdCompanion } from '../entities/Companion';
 import type { Pickup } from '../entities/Pickup';
 import type { InteractiveProp } from '../entities/Interactive';
+import type { Destructible } from '../entities/Destructible';
 import { ProjectileKind } from '../entities/Projectile';
 import type { Projectile } from '../entities/Projectile';
 
@@ -126,37 +127,99 @@ export class SpriteRenderer {
     ctx.fillStyle = '#eb2649';
     ctx.fillRect(-10, torsoY + 13 - crouchOffset * 0.3, 20, 3.5);
 
-    // --- EARS (expressive bounce + wind sweep!) ---
+    // --- EARS (expressive bounce/wind sweep OR rapid overhead Helicopter Ears spin!) ---
     const headY = -40 + crouchOffset + breath;
-    const earTilt = -0.22 - speedRatio * 0.45 + Math.max(-0.25, Math.min(0.25, player.vy * 0.0004));
+    if (player.isHelicoptering) {
+      const spin = player.helicopterSpinPhase;
+      const bladeSpan = Math.cos(spin) * 24;
+      const bladeSpanAlt = Math.sin(spin) * 20;
+      const energyFade = Math.min(1, player.helicopterRemainingRatio * 3.2);
+      const rotorY = headY - 12;
 
-    // Back ear
-    ctx.save();
-    ctx.translate(-4, headY - 2);
-    ctx.rotate(earTilt - 0.16);
-    ctx.fillStyle = '#18b55d';
-    ctx.beginPath();
-    ctx.ellipse(-2, -11, 4.5, 13, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#99ffc2';
-    ctx.beginPath();
-    ctx.ellipse(-1.5, -11, 2, 8.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+      ctx.save();
+      // Swirling wind downwash arcs below spinning ears
+      ctx.strokeStyle = `rgba(92, 255, 240, ${(0.55 * energyFade).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, rotorY + 5, 19, 0.25 + (spin % 1.4), 1.4 + (spin % 1.4));
+      ctx.stroke();
 
-    // Front ear
-    ctx.save();
-    ctx.translate(2, headY - 3);
-    ctx.rotate(earTilt + 0.08);
-    ctx.fillStyle = '#40ff8d';
-    ctx.beginPath();
-    ctx.ellipse(0, -12, 4.8, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#cbffe0';
-    ctx.beginPath();
-    ctx.ellipse(0.5, -12, 2.2, 9.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+      // Translucent neon-green & white helicopter rotor motion blur disc
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(80, 255, 170, ${(0.42 * energyFade).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, rotorY, 27, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(225, 255, 248, ${(0.52 * energyFade).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(0, rotorY, 22, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Ear stems connecting head crown to spinning rotor hub
+      ctx.strokeStyle = '#2de67b';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-3, headY - 4);
+      ctx.lineTo(0, rotorY);
+      ctx.moveTo(3, headY - 4);
+      ctx.lineTo(0, rotorY);
+      ctx.stroke();
+
+      // Rapidly spinning opposing ear blades
+      ctx.fillStyle = '#18b55d';
+      ctx.beginPath();
+      ctx.ellipse(bladeSpanAlt * 0.55, rotorY - 0.5, Math.abs(bladeSpanAlt * 0.6) + 5, 3.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#4bff96';
+      ctx.beginPath();
+      ctx.ellipse(-bladeSpan * 0.55, rotorY + 0.5, Math.abs(bladeSpan * 0.65) + 6, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#d4ffe8';
+      ctx.beginPath();
+      ctx.ellipse(bladeSpan * 0.5, rotorY, Math.abs(bladeSpan * 0.45) + 4, 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotor hub highlight
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, rotorY, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      const earTilt = -0.22 - speedRatio * 0.45 + Math.max(-0.25, Math.min(0.25, player.vy * 0.0004));
+
+      // Back ear
+      ctx.save();
+      ctx.translate(-4, headY - 2);
+      ctx.rotate(earTilt - 0.16);
+      ctx.fillStyle = '#18b55d';
+      ctx.beginPath();
+      ctx.ellipse(-2, -11, 4.5, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#99ffc2';
+      ctx.beginPath();
+      ctx.ellipse(-1.5, -11, 2, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Front ear
+      ctx.save();
+      ctx.translate(2, headY - 3);
+      ctx.rotate(earTilt + 0.08);
+      ctx.fillStyle = '#40ff8d';
+      ctx.beginPath();
+      ctx.ellipse(0, -12, 4.8, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#cbffe0';
+      ctx.beginPath();
+      ctx.ellipse(0.5, -12, 2.2, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // --- HEAD ---
     ctx.fillStyle = '#38f582';
@@ -940,6 +1003,137 @@ export class SpriteRenderer {
     }
 
     ctx.restore();
+  }
+
+  drawDestructible(ctx: CanvasRenderingContext2D, d: Destructible, time: number): void {
+    if (d.broken) return;
+    const shakeX = d.shakeTimer > 0 ? Math.sin(time * 75) * 3 : 0;
+    const flash = d.hitFlashTimer > 0;
+
+    ctx.save();
+    ctx.translate(d.centerX + shakeX, d.centerY);
+
+    if (d.kind === DestructibleKind.CRATE) {
+      const hw = d.w * 0.5;
+      const hh = d.h * 0.5;
+
+      // Reinforced wooden crate body
+      const woodGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      woodGrad.addColorStop(0, flash ? '#ffffff' : '#d68a3e');
+      woodGrad.addColorStop(0.5, flash ? '#ffffff' : '#a85f24');
+      woodGrad.addColorStop(1, flash ? '#ffffff' : '#6e3714');
+      ctx.fillStyle = woodGrad;
+      roundRect(ctx, -hw, -hh, d.w, d.h, 5);
+      ctx.fill();
+
+      // Diagonal wooden brace
+      ctx.strokeStyle = flash ? '#ffffff' : '#e6aa5c';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 5, hh - 5);
+      ctx.lineTo(hw - 5, -hh + 5);
+      ctx.stroke();
+
+      // Teal-steel corner frame & rivets
+      ctx.strokeStyle = '#3ad8d6';
+      ctx.lineWidth = 2.5;
+      roundRect(ctx, -hw + 1, -hh + 1, d.w - 2, d.h - 2, 5);
+      ctx.stroke();
+
+      // Subtle glowing "?" or crack when damaged
+      if (d.hp < d.maxHp) {
+        ctx.strokeStyle = '#180c06';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-8, -10);
+        ctx.lineTo(0, -1);
+        ctx.lineTo(-4, 7);
+        ctx.lineTo(9, 12);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#ffe56b';
+        ctx.font = '900 15px "Chakra Petch", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', 0, 1);
+      }
+    } else {
+      // CRYSTAL TECH MONITOR (Classic Jazz/Sonic shootable reward pod!)
+      const hw = d.w * 0.5;
+      const hh = d.h * 0.5;
+      const pulse = 0.72 + 0.28 * Math.sin(time * 5.2 + d.id);
+
+      // Soft crystal halo
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
+      glow.addColorStop(0, `rgba(56, 248, 255, ${(0.32 * pulse).toFixed(2)})`);
+      glow.addColorStop(1, 'rgba(20, 180, 210, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Pedestal feet
+      ctx.fillStyle = '#244152';
+      ctx.fillRect(-14, hh - 5, 28, 5);
+
+      // Faceted crystal tech casing
+      ctx.fillStyle = flash ? '#ffffff' : '#184b5c';
+      roundRect(ctx, -hw, -hh, d.w, d.h - 4, 7);
+      ctx.fill();
+      ctx.strokeStyle = flash ? '#ffffff' : '#4df8ff';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Glowing CRT display screen
+      ctx.fillStyle = '#06202b';
+      roundRect(ctx, -hw + 5, -hh + 5, d.w - 10, d.h - 15, 4);
+      ctx.fill();
+
+      // Preview glyph of hidden reward inside the monitor!
+      const iconSpec = getMonitorRewardBadge(d.reward);
+      ctx.fillStyle = iconSpec.color;
+      ctx.font = '900 12px "Chakra Petch", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(iconSpec.label, 0, -2);
+
+      // Damage crack across screen after first hit
+      if (d.hp < d.maxHp) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-10, -10);
+        ctx.lineTo(1, 0);
+        ctx.lineTo(10, 6);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
+function getMonitorRewardBadge(reward: PickupKind): { label: string; color: string } {
+  switch (reward) {
+    case PickupKind.SHIELD:
+      return { label: 'SHD', color: '#5cffff' };
+    case PickupKind.GOLDEN_CARROT:
+      return { label: 'HP+', color: '#ffe552' };
+    case PickupKind.CARROT:
+      return { label: '+HP', color: '#ff9638' };
+    case PickupKind.AMMO_BOUNCER:
+      return { label: 'BNC', color: '#ccff3d' };
+    case PickupKind.AMMO_TOASTER:
+      return { label: 'FLM', color: '#ff7b29' };
+    case PickupKind.AMMO_RF:
+      return { label: 'RF', color: '#ff4270' };
+    case PickupKind.GEM:
+      return { label: 'GEM', color: '#3df8ff' };
+    default:
+      return { label: '★', color: '#ffe552' };
   }
 }
 

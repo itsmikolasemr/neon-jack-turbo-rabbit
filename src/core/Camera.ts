@@ -2,6 +2,13 @@ import { TILE_SIZE } from './constants';
 import { CAMERA_CONFIG, MOVEMENT_CONFIG } from './physicsConfig';
 import type { LevelData } from '../levels/LevelTypes';
 
+/**
+ * Rock-steady, jerk-free 2D Action Platformer Camera.
+ * - Zero facing-based snapping: look-ahead is strictly tied to heavily smoothed velocity (`smoothedVx`).
+ * - Horizontal deadzone (±52px) keeps micro-movements completely still.
+ * - Per-second horizontal & vertical speed clamps guarantee the viewport can never whip or oscillate.
+ * - Platform-aware vertical tracking ignores small hops and follows smoothly on new landings or fast falls.
+ */
 export class Camera {
   x = 0;
   y = 0;
@@ -10,16 +17,14 @@ export class Camera {
   width = 1109;
   height: number = CAMERA_CONFIG.TARGET_LOGICAL_HEIGHT;
 
-  // Deadzone focus anchor in world space
+  // World-space deadzone focus anchor
   private focusX = 0;
   private focusY = 0;
 
-  // Gradual look-ahead state with turnaround delay so quick taps never whip the camera
+  // Heavily smoothed horizontal velocity (never driven by facing sign!)
+  private smoothedVx = 0;
   private lookAheadX = 0;
   private lookAheadY = 0;
-  private committedFacing: 1 | -1 = 1;
-  private pendingFacing: 1 | -1 = 1;
-  private turnHoldTimer = 0;
 
   // Screen shake
   private shakeIntensity = 0;
@@ -44,15 +49,13 @@ export class Camera {
     this.renderAlpha = Math.max(0, Math.min(1, alpha));
   }
 
-  snapTo(targetX: number, targetY: number, facing: 1 | -1, level: LevelData): void {
+  snapTo(targetX: number, targetY: number, level: LevelData): void {
     this.focusX = targetX;
     this.focusY = targetY;
-    this.committedFacing = facing;
-    this.pendingFacing = facing;
-    this.turnHoldTimer = 0;
-    this.lookAheadX = facing * CAMERA_CONFIG.LOOK_AHEAD_BASE;
+    this.smoothedVx = 0;
+    this.lookAheadX = 0;
     this.lookAheadY = 0;
-    this.x = this.focusX + this.lookAheadX - this.width * 0.5;
+    this.x = this.focusX - this.width * 0.5;
     this.y = this.focusY - this.height * CAMERA_CONFIG.VERTICAL_ANCHOR_RATIO;
     this.clampToLevel(level);
     this.prevX = this.x;
@@ -70,12 +73,13 @@ export class Camera {
     targetX: number,
     targetY: number,
     targetVx: number,
-    facing: 1 | -1,
+    targetVy: number,
+    grounded: boolean,
     crouching: boolean,
     level: LevelData,
     dt: number
   ): void {
-    // 1. Horizontal & vertical deadzone: small micro-movements do not shift the camera focus
+    // 1. Horizontal deadzone (±52px): tiny left/right platform adjustments never move focusX
     const deadX = CAMERA_CONFIG.DEADZONE_HALF_WIDTH;
     if (targetX > this.focusX + deadX) {
       this.focusX = targetX - deadX;
@@ -83,63 +87,70 @@ export class Camera {
       this.focusX = targetX + deadX;
     }
 
-    if (targetY < this.focusY - CAMERA_CONFIG.DEADZONE_UP) {
-      this.focusY = targetY + CAMERA_CONFIG.DEADZONE_UP;
-    } else if (targetY > this.focusY + CAMERA_CONFIG.DEADZONE_DOWN) {
-      this.focusY = targetY - CAMERA_CONFIG.DEADZONE_DOWN;
-    }
+    // 2. Purely velocity-based gentle look-ahead (NO facing multiplier -> zero turnaround whip!)
+    const velAlpha = 1 - Math.exp(-CAMERA_CONFIG.VELOCITY_SMOOTH_RATE * dt);
+    this.smoothedVx += (targetVx - this.smoothedVx) * velAlpha;
 
-    // 2. Gradual look-ahead with turnaround grace period (prevents camera whip on quick turns)
-    if (facing !== this.committedFacing) {
-      if (facing === this.pendingFacing) {
-        this.turnHoldTimer += dt;
-        if (this.turnHoldTimer >= CAMERA_CONFIG.LOOK_AHEAD_TURN_DELAY) {
-          this.committedFacing = facing;
-          this.turnHoldTimer = 0;
-        }
-      } else {
-        this.pendingFacing = facing;
-        this.turnHoldTimer = 0;
-      }
-    } else {
-      this.pendingFacing = facing;
-      this.turnHoldTimer = 0;
-    }
-
-    // Extra look-ahead only grows when moving steadily toward sprint speed in committed direction
-    const directionalSpeed = Math.max(0, targetVx * this.committedFacing);
-    const sprintNorm = Math.min(
-      1,
-      Math.max(
-        0,
-        (directionalSpeed - MOVEMENT_CONFIG.BASE_MAX_RUN_SPEED * 0.65) /
-          (MOVEMENT_CONFIG.SPRINT_MAX_SPEED - MOVEMENT_CONFIG.BASE_MAX_RUN_SPEED * 0.65)
-      )
+    // Tiny deadband near 0 velocity so camera settles completely steady when idle
+    const effectiveVx = Math.abs(this.smoothedVx) < 12 ? 0 : this.smoothedVx;
+    const velNorm = Math.max(
+      -1,
+      Math.min(1, effectiveVx / MOVEMENT_CONFIG.SPRINT_MAX_SPEED)
     );
-    const desiredLookAheadX =
-      this.committedFacing *
-      (CAMERA_CONFIG.LOOK_AHEAD_BASE + CAMERA_CONFIG.LOOK_AHEAD_SPRINT_EXTRA * sprintNorm);
+    this.lookAheadX = velNorm * CAMERA_CONFIG.MAX_LOOK_AHEAD;
 
-    const lookSmooth = 1 - Math.exp(-CAMERA_CONFIG.LOOK_AHEAD_SMOOTH * dt);
-    this.lookAheadX += (desiredLookAheadX - this.lookAheadX) * lookSmooth;
+    // 3. Calm platform-aware vertical focus tracking
+    if (grounded) {
+      // Smoothly settle onto new platform height when landing
+      const gAlpha = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_GROUND_Y * dt);
+      this.focusY += (targetY - this.focusY) * gAlpha;
+    } else {
+      // Airborne: ignore normal jump arcs inside generous vertical band
+      const isFallingFast = targetVy >= CAMERA_CONFIG.FAST_FALL_THRESHOLD;
+      if (isFallingFast && targetY > this.focusY + 28) {
+        const fAlpha = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_FAST_FALL_Y * dt);
+        this.focusY += (targetY - this.focusY) * fAlpha;
+      } else if (targetY < this.focusY - CAMERA_CONFIG.AIR_DEADZONE_UP) {
+        const desiredUp = targetY + CAMERA_CONFIG.AIR_DEADZONE_UP;
+        const aAlpha = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_AIR_Y * dt);
+        this.focusY += (desiredUp - this.focusY) * aAlpha;
+      } else if (targetY > this.focusY + CAMERA_CONFIG.AIR_DEADZONE_DOWN) {
+        const desiredDown = targetY - CAMERA_CONFIG.AIR_DEADZONE_DOWN;
+        const aAlpha = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_AIR_Y * 1.4 * dt);
+        this.focusY += (desiredDown - this.focusY) * aAlpha;
+      }
+    }
 
     const desiredLookAheadY = crouching ? CAMERA_CONFIG.CROUCH_PEEK_OFFSET : -8;
-    const crouchSmooth = 1 - Math.exp(-CAMERA_CONFIG.CROUCH_SMOOTH * dt);
-    this.lookAheadY += (desiredLookAheadY - this.lookAheadY) * crouchSmooth;
+    const crouchAlpha = 1 - Math.exp(-CAMERA_CONFIG.CROUCH_SMOOTH * dt);
+    this.lookAheadY += (desiredLookAheadY - this.lookAheadY) * crouchAlpha;
 
-    // 3. Soft, buttery horizontal & vertical camera follow
+    // 4. Smoothly advance camera position WITH hard per-second max speed clamps
     const desiredX = this.focusX + this.lookAheadX - this.width * 0.5;
-    const desiredY = this.focusY + this.lookAheadY - this.height * CAMERA_CONFIG.VERTICAL_ANCHOR_RATIO;
+    const desiredY =
+      this.focusY + this.lookAheadY - this.height * CAMERA_CONFIG.VERTICAL_ANCHOR_RATIO;
 
-    const followX = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_SMOOTH_X * dt);
-    const followY = 1 - Math.exp(-CAMERA_CONFIG.FOLLOW_SMOOTH_Y * dt);
+    const rawStepX = (desiredX - this.x) * (1 - Math.exp(-CAMERA_CONFIG.FOLLOW_SMOOTH_X * dt));
+    // Allow slightly higher speed cap only if player is being launched by boost/spring
+    const dynamicMaxSpeedX = Math.max(
+      CAMERA_CONFIG.MAX_CAMERA_SPEED_X,
+      Math.abs(targetVx) * 1.08
+    );
+    const maxStepX = dynamicMaxSpeedX * dt;
+    this.x += Math.max(-maxStepX, Math.min(maxStepX, rawStepX));
 
-    this.x += (desiredX - this.x) * followX;
-    this.y += (desiredY - this.y) * followY;
+    const yRate =
+      !grounded && targetVy >= CAMERA_CONFIG.FAST_FALL_THRESHOLD
+        ? CAMERA_CONFIG.FOLLOW_FAST_FALL_Y
+        : CAMERA_CONFIG.FOLLOW_GROUND_Y;
+    const rawStepY = (desiredY - this.y) * (1 - Math.exp(-yRate * dt));
+    const maxStepY =
+      Math.max(CAMERA_CONFIG.MAX_CAMERA_SPEED_Y, Math.abs(targetVy) * 0.95) * dt;
+    this.y += Math.max(-maxStepY, Math.min(maxStepY, rawStepY));
 
     this.clampToLevel(level);
 
-    // 4. Screen shake decay
+    // 5. Screen shake decay
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
       const decay = this.shakeTimer > 0 ? this.shakeIntensity : 0;

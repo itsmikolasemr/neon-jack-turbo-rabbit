@@ -1,5 +1,6 @@
 import { BackgroundRenderer } from './BackgroundRenderer';
 import { TileRenderer } from './TileRenderer';
+import { DecorRenderer } from './DecorRenderer';
 import { SpriteRenderer } from './SpriteRenderer';
 import { ParticleKind } from './ParticleSystem';
 import type { ParticleSystem } from './ParticleSystem';
@@ -11,6 +12,7 @@ import type { Enemy } from '../entities/Enemy';
 import type { BirdCompanion } from '../entities/Companion';
 import type { Pickup } from '../entities/Pickup';
 import type { InteractiveProp } from '../entities/Interactive';
+import type { Destructible } from '../entities/Destructible';
 import type { Projectile } from '../entities/Projectile';
 
 export interface RenderScene {
@@ -21,22 +23,26 @@ export interface RenderScene {
   enemies: Enemy[];
   pickups: Pickup[];
   props: InteractiveProp[];
+  destructibles: Destructible[];
   projectiles: Projectile[];
   particles: ParticleSystem;
   time: number;
+  dt: number;
   renderAlpha: number;
 }
 
 /**
- * Main 60 FPS High-DPI Canvas Compositor.
- * Maintains a zoomed-out widescreen field of view across iPhone & desktop displays,
- * compositing parallax layers, tiles, sprites, particles, dynamic bloom lighting, and speed lines.
+ * Main 60 FPS / 120Hz Interpolated High-DPI Canvas Compositor.
+ * Maintains a zoomed-out widescreen FOV with clear visual separation between softer parallax
+ * backdrops, lush environmental props, crisp collision terrain, interactive destructibles,
+ * and fading foreground secret foliage curtains.
  */
 export class Renderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private bg = new BackgroundRenderer();
   private tiles = new TileRenderer();
+  private decor = new DecorRenderer();
   private sprites = new SpriteRenderer();
 
   logicalWidth = 1109;
@@ -56,7 +62,6 @@ export class Renderer {
     const cssH = Math.max(240, window.innerHeight);
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Zoomed-out widescreen vertical framing (~18% wider FOV for iPhone landscape visibility)
     const targetLogicalH = CAMERA_CONFIG.TARGET_LOGICAL_HEIGHT;
     const aspect = cssW / cssH;
     this.logicalHeight = targetLogicalH;
@@ -78,14 +83,14 @@ export class Renderer {
     const camX = scene.camera.renderX;
     const camY = scene.camera.renderY;
 
-    // 1. Multi-layer Parallax Backdrop
+    // 1. Multi-layer Parallax Backdrop (sky, alien peaks, temple ruins, waterfalls, fireflies)
     this.bg.render(ctx, camX, camY, this.logicalWidth, this.logicalHeight, scene.time);
 
     // 2. World-space layers
     ctx.save();
     ctx.translate(-camX, -camY);
 
-    // Tiles (waterfalls, crystal spires, lush terrain, slopes, bridges, spikes)
+    // Solid tiles, slopes, bridges, waterfalls, crystal spires
     this.tiles.render(
       ctx,
       scene.level,
@@ -96,10 +101,20 @@ export class Renderer {
       scene.time
     );
 
+    // Non-blocking environmental scenery (mossy pillars, crystal clusters, hanging vines, exotic flowers)
+    this.decor.renderBackgroundDecor(ctx, scene.level.decor, camX, this.logicalWidth, scene.time);
+
     // Interactive props (springs, boost pads, checkpoints, goal sign)
     for (const prop of scene.props) {
       if (prop.x + prop.w < camX - 60 || prop.x > camX + this.logicalWidth + 60) continue;
       this.sprites.drawProp(ctx, prop, scene.time);
+    }
+
+    // Destructible Wooden Crates & Crystal Tech Monitors
+    for (const d of scene.destructibles) {
+      if (d.broken) continue;
+      if (d.x + d.w < camX - 60 || d.x > camX + this.logicalWidth + 60) continue;
+      this.sprites.drawDestructible(ctx, d, scene.time);
     }
 
     // Pickups & power-ups
@@ -129,7 +144,18 @@ export class Renderer {
       this.sprites.drawProjectile(ctx, proj);
     }
 
-    // Particles & Additive Dynamic Lighting
+    // Foreground secret foliage curtains (smoothly fade out when Neon Jack enters hidden alcoves!)
+    this.decor.renderForegroundFoliage(
+      ctx,
+      scene.level.decor,
+      scene.player,
+      camX,
+      this.logicalWidth,
+      scene.time,
+      scene.dt
+    );
+
+    // Particles, Dynamic Additive Lighting & Floating Score Popups
     this.drawParticles(ctx, scene.particles);
     this.drawDynamicLights(ctx, scene.particles);
     this.drawFloatingTexts(ctx, scene.particles);
@@ -155,9 +181,16 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, 13, 21, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Rabbit ear silhouette streaks
       ctx.beginPath();
-      ctx.ellipse(p.x - (p.facing ?? 1) * 5, p.y - 24, 4, 11, -(p.facing ?? 1) * 0.45, 0, Math.PI * 2);
+      ctx.ellipse(
+        p.x - (p.facing ?? 1) * 5,
+        p.y - 24,
+        4,
+        11,
+        -(p.facing ?? 1) * 0.45,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
     }
     ctx.restore();
@@ -248,7 +281,7 @@ export class Renderer {
     speedRatio: number,
     time: number
   ): void {
-    const intensity = Math.min(0.42, (speedRatio - 0.85) * 0.8);
+    const intensity = Math.min(0.42, (speedRatio - 0.88) * 0.8);
     if (intensity <= 0.02) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';

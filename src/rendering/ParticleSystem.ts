@@ -270,6 +270,68 @@ export class ParticleSystem {
     });
   }
 
+  /** Swirling emerald/cyan wind wisps & sparkles drifting below Helicopter Ears */
+  emitHelicopterSwirl(x: number, y: number, burst = false): void {
+    const count = burst ? 10 : 2;
+    for (let i = 0; i < count; i++) {
+      const side = (i % 2 === 0 ? 1 : -1) * (burst ? 1 : Math.random() > 0.5 ? 1 : -1);
+      const spreadX = (Math.random() - 0.5) * (burst ? 34 : 26);
+      this.push({
+        kind: i % 2 === 0 ? ParticleKind.SPARK : ParticleKind.CIRCLE,
+        x: x + spreadX,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: side * (35 + Math.random() * 55),
+        vy: 55 + Math.random() * 75,
+        size: burst ? 3.5 + Math.random() * 2 : 2.2 + Math.random() * 2,
+        endSize: 0.4,
+        life: 0.24 + Math.random() * 0.16,
+        maxLife: 0.4,
+        color: i % 2 === 0 ? '#9affdf' : '#42f8ff',
+        alpha: 0.85,
+        gravity: 90,
+        drag: 0.92,
+        additive: true,
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+    if (burst) {
+      this.emitRing(x, y, '#6dffcf', 38, 0.2);
+    }
+  }
+
+  /** Flying wood splinters or glowing crystal shards when breaking Crates / Crystal Monitors */
+  emitCrateShatter(x: number, y: number, isCrystal: boolean): void {
+    this.addLight(x, y, isCrystal ? 110 : 70, isCrystal ? '#48f8ff' : '#ffb85c', 0.18, 0.7);
+    this.emitRing(x, y, isCrystal ? '#66ffff' : '#ffd27d', isCrystal ? 52 : 40, 0.24);
+    const colors = isCrystal
+      ? ['#42f8ff', '#a8ffff', '#14b8cc', '#5effb0']
+      : ['#d98b3c', '#a85f24', '#f2bd6b', '#49e0d6'];
+
+    for (let i = 0; i < 16; i++) {
+      const ang = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8 + (Math.random() - 0.5) * 0.8;
+      const spd = 95 + Math.random() * 220;
+      this.push({
+        kind: ParticleKind.SHARD,
+        x: x + (Math.random() - 0.5) * 20,
+        y: y + (Math.random() - 0.5) * 20,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 60,
+        size: 4.5 + Math.random() * 4.5,
+        endSize: 1.5,
+        life: 0.35 + Math.random() * 0.26,
+        maxLife: 0.61,
+        color: colors[i % colors.length],
+        alpha: 1,
+        gravity: 780,
+        drag: 0.98,
+        additive: isCrystal && i % 2 === 0,
+        rotation: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 16,
+      });
+    }
+  }
+
   update(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
