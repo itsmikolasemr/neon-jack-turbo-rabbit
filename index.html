@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Neon Jack" />
+    <meta name="theme-color" content="#051a1c" />
+    <meta
+      name="description"
+      content="Neon Jack: Turbo Rabbit — High-speed retro-modern 2D run-and-gun action platformer built for instant iOS PWA play."
+    />
+
+    <title>Neon Jack: Turbo Rabbit</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Outfit:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main id="app-shell">
+      <canvas id="game-canvas" aria-label="Neon Jack: Turbo Rabbit Game Canvas"></canvas>
+
+      <!-- MINIMALIST TOP HUD BAR -->
+      <header id="game-hud" class="hud hidden" aria-label="Game Status HUD">
+        <div class="hud-group hud-left">
+          <div id="hud-carrots" class="hud-carrots" title="Health"></div>
+          <div id="hud-badges" class="hud-badges"></div>
+        </div>
+
+        <button
+          id="hud-weapon-pill"
+          class="hud-weapon-pill"
+          type="button"
+          title="Tap or press Q/E to switch weapon"
+        >
+          <span id="hud-weapon-dot" class="weapon-dot"></span>
+          <span id="hud-weapon-name" class="weapon-name">BLASTER</span>
+          <span id="hud-weapon-ammo" class="weapon-ammo">∞</span>
+        </button>
+
+        <div class="hud-group hud-right">
+          <div class="hud-stat">
+            <span class="stat-label">SCORE</span>
+            <span id="hud-score" class="stat-value">000000</span>
+          </div>
+          <div class="hud-stat">
+            <span class="stat-label">GEMS</span>
+            <span id="hud-gems" class="stat-value stat-gem">0/0</span>
+          </div>
+          <div class="hud-stat">
+            <span class="stat-label">TIME</span>
+            <span id="hud-timer" class="stat-value">00:00</span>
+          </div>
+          <button id="btn-hud-mute" class="hud-icon-btn" type="button" aria-label="Toggle Sound">
+            SFX
+          </button>
+          <button id="btn-hud-pause" class="hud-icon-btn" type="button" aria-label="Pause Game">
+            II
+          </button>
+        </div>
+      </header>
+
+      <!-- ZERO-LATENCY iOS MULTI-TOUCH CONTROLS -->
+      <section id="touch-controls" class="touch-controls hidden" aria-label="Touch Controls">
+        <!-- Left Ergonomic Virtual D-Pad / Floating Thumbpad -->
+        <div id="touch-dpad-zone" class="dpad-zone" aria-label="Movement Pad">
+          <div class="dpad-ring">
+            <span id="dpad-up" class="dpad-arrow up">▲</span>
+            <span id="dpad-down" class="dpad-arrow down">▼</span>
+            <span id="dpad-left" class="dpad-arrow left">◀</span>
+            <span id="dpad-right" class="dpad-arrow right">▶</span>
+            <div id="touch-dpad-knob" class="dpad-knob"></div>
+          </div>
+        </div>
+
+        <!-- Right Ergonomic Tactile Action Arc -->
+        <div class="action-cluster">
+          <button
+            id="btn-touch-switch"
+            class="touch-btn btn-switch"
+            type="button"
+            aria-label="Switch Weapon"
+          >
+            <span class="touch-btn-label">WPN</span>
+            <span id="btn-switch-weapon-tag" class="touch-btn-sub">BLASTER</span>
+          </button>
+
+          <div class="action-primary-row">
+            <button
+              id="btn-touch-jump"
+              class="touch-btn btn-jump"
+              type="button"
+              aria-label="Jump"
+            >
+              <span class="touch-btn-label">JUMP</span>
+            </button>
+            <button
+              id="btn-touch-fire"
+              class="touch-btn btn-fire"
+              type="button"
+              aria-label="Fire Weapon"
+            >
+              <span class="touch-btn-label">FIRE</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TITLE SCREEN OVERLAY -->
+      <section id="screen-title" class="overlay-screen">
+        <div class="title-layout">
+          <div class="title-eyebrow">WORLD 1 · CRYSTAL JUNGLE BUILD</div>
+          <h1 class="game-logo">
+            <span class="logo-main">NEON JACK</span>
+            <span class="logo-sub">TURBO RABBIT</span>
+          </h1>
+          <p class="title-tagline">
+            Blazing slope momentum, ricochet plasma firepower, and robotic turtle chaos at 60 FPS.
+          </p>
+
+          <div class="title-actions">
+            <button id="btn-title-play" class="btn-primary" type="button">
+              PLAY CRYSTAL JUNGLE
+            </button>
+            <button id="btn-title-levels" class="btn-secondary" type="button">
+              LEVEL SELECT
+            </button>
+          </div>
+
+          <div class="controls-strip" aria-label="Controls Guide">
+            <span><strong>MOVE:</strong> D-Pad / A-D / Arrows</span>
+            <span><strong>AIM UP / CROUCH:</strong> Up / Down</span>
+            <span><strong>JUMP:</strong> Jump / Space / Z</span>
+            <span><strong>FIRE:</strong> Fire / X / Shift</span>
+            <span><strong>WEAPON:</strong> WPN / Q / 1-4</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- LEVEL SELECT SCREEN (4 PLANNED WORLDS) -->
+      <section id="screen-level-select" class="overlay-screen hidden">
+        <div class="panel-shell panel-wide">
+          <div class="panel-header">
+            <div>
+              <div class="panel-kicker">GALACTIC CAMPAIGN</div>
+              <h2 class="panel-title">SELECT WORLD &amp; ACT</h2>
+            </div>
+            <button id="btn-levels-back" class="btn-ghost" type="button">BACK</button>
+          </div>
+          <div id="world-grid" class="world-grid"></div>
+        </div>
+      </section>
+
+      <!-- PAUSE MENU OVERLAY -->
+      <section id="screen-pause" class="overlay-screen hidden">
+        <div class="panel-shell panel-compact">
+          <div class="panel-kicker">GAME PAUSED</div>
+          <h2 class="panel-title">TAKE A BREATHER</h2>
+
+          <div class="pause-actions">
+            <button id="btn-pause-resume" class="btn-primary" type="button">RESUME</button>
+            <button id="btn-pause-restart" class="btn-secondary" type="button">
+              RESTART ACT
+            </button>
+            <div class="pause-toggles">
+              <button id="btn-pause-music" class="btn-ghost" type="button">Music: ON</button>
+              <button id="btn-pause-touch" class="btn-ghost" type="button">
+                Touch Controls: ON
+              </button>
+            </div>
+            <div class="pause-toggles">
+              <button id="btn-pause-levels" class="btn-ghost" type="button">Level Select</button>
+              <button id="btn-pause-title" class="btn-ghost" type="button">Title Screen</button>
+            </div>
+          </div>
+
+          <div class="pause-tip">
+            Tip: Hold <strong>DOWN + JUMP</strong> on wooden bridges to drop through.
+          </div>
+        </div>
+      </section>
+
+      <!-- STAGE CLEAR SUMMARY OVERLAY -->
+      <section id="screen-stage-clear" class="overlay-screen hidden">
+        <div class="panel-shell panel-compact">
+          <div class="panel-kicker">ZONE CONQUERED</div>
+          <h2 class="panel-title">STAGE CLEAR!</h2>
+          <p id="clear-level-subtitle" class="panel-subtitle">World 1 · Act 1</p>
+
+          <div class="clear-body">
+            <div class="clear-rank-box">
+              <span class="rank-caption">RANK</span>
+              <span id="clear-rank" class="rank-letter" data-rank="S">S</span>
+            </div>
+            <dl class="clear-stats">
+              <div><dt>Stage Score</dt><dd id="clear-base-score">0</dd></div>
+              <div><dt>Crystal Gems</dt><dd id="clear-gems">0/0</dd></div>
+              <div><dt>Clear Time</dt><dd id="clear-time">00:00</dd></div>
+              <div><dt>Health Bonus</dt><dd id="clear-health">0</dd></div>
+              <div class="total-row"><dt>Total Score</dt><dd id="clear-total-score">0</dd></div>
+            </dl>
+          </div>
+
+          <div class="pause-toggles">
+            <button id="btn-clear-replay" class="btn-primary" type="button">PLAY AGAIN</button>
+            <button id="btn-clear-levels" class="btn-secondary" type="button">LEVEL SELECT</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME OVER OVERLAY -->
+      <section id="screen-game-over" class="overlay-screen hidden">
+        <div class="panel-shell panel-compact">
+          <div class="panel-kicker kicker-danger">TURTLE AMBUSH</div>
+          <h2 class="panel-title">OUT OF CARROTS</h2>
+          <dl class="clear-stats">
+            <div><dt>Score</dt><dd id="gameover-score">0</dd></div>
+            <div><dt>Gems Collected</dt><dd id="gameover-gems">0</dd></div>
+            <div><dt>Time</dt><dd id="gameover-time">00:00</dd></div>
+          </dl>
+          <div class="pause-toggles">
+            <button id="btn-gameover-retry" class="btn-primary" type="button">RETRY ACT</button>
+            <button id="btn-gameover-levels" class="btn-secondary" type="button">
+              LEVEL SELECT
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PORTRAIT LANDSCAPE-LOCK PROMPT FOR MOBILE iOS -->
+      <aside id="rotate-overlay" class="rotate-overlay" aria-live="polite">
+        <div class="rotate-card">
+          <div class="rotate-icon" aria-hidden="true">📱↻</div>
+          <h2>Rotate to Landscape</h2>
+          <p>Neon Jack: Turbo Rabbit is tuned for widescreen landscape play on iPhone.</p>
+          <button id="btn-rotate-dismiss" class="btn-ghost" type="button">
+            Continue in Portrait
+          </button>
+        </div>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

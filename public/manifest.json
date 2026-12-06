@@ -1,0 +1,26 @@
+{
+  "name": "Neon Jack: Turbo Rabbit",
+  "short_name": "Neon Jack",
+  "description": "High-speed retro-modern 2D run-and-gun action platformer built for iOS PWA.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#051a1c",
+  "theme_color": "#051a1c",
+  "categories": ["games", "action"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

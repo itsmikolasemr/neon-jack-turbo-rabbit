@@ -1,0 +1,114 @@
+import { SCORE_VALUES, TILE_SIZE } from '../core/constants';
+import { WeaponId } from '../core/types';
+import { PickupKind } from '../levels/LevelTypes';
+import type { PickupSpawn } from '../levels/LevelTypes';
+import type { Player } from './Player';
+import type { BirdCompanion } from './Companion';
+import type { ParticleSystem } from '../rendering/ParticleSystem';
+import type { SoundEngine } from '../audio/SoundEngine';
+
+export class Pickup {
+  kind: PickupKind;
+  x: number;
+  y: number;
+  baseY: number;
+  radius: number;
+  collected = false;
+  bobPhase: number;
+
+  constructor(spawn: PickupSpawn) {
+    this.kind = spawn.kind;
+    this.x = spawn.tx * TILE_SIZE + TILE_SIZE * 0.5;
+    this.baseY = spawn.ty * TILE_SIZE + TILE_SIZE * 0.5;
+    this.y = this.baseY;
+    this.radius =
+      spawn.kind === PickupKind.BIRD_CAGE
+        ? 22
+        : spawn.kind === PickupKind.SHIELD || spawn.kind === PickupKind.GOLDEN_CARROT
+          ? 18
+          : 15;
+    this.bobPhase = (spawn.tx * 0.7 + spawn.ty * 0.4) % (Math.PI * 2);
+  }
+
+  update(time: number): void {
+    if (this.collected) return;
+    this.y = this.baseY + Math.sin(time * 4.2 + this.bobPhase) * 5;
+  }
+
+  collect(
+    player: Player,
+    bird: BirdCompanion,
+    particles: ParticleSystem,
+    sound: SoundEngine
+  ): { scoreDelta: number; isGem: boolean } {
+    this.collected = true;
+
+    switch (this.kind) {
+      case PickupKind.GEM:
+        sound.playGem();
+        particles.emitSparks(this.x, this.y, 10, '#38f8ff', 70, 210, 120);
+        particles.addFloatingText(this.x, this.y - 10, `+${SCORE_VALUES.GEM}`, '#5cfdff', 0.95);
+        return { scoreDelta: SCORE_VALUES.GEM, isGem: true };
+
+      case PickupKind.COIN:
+        sound.playGem();
+        particles.emitSparks(this.x, this.y, 8, '#ffe04b', 70, 190, 140);
+        particles.addFloatingText(this.x, this.y - 10, `+${SCORE_VALUES.COIN}`, '#ffe04b', 0.9);
+        return { scoreDelta: SCORE_VALUES.COIN, isGem: false };
+
+      case PickupKind.CARROT:
+        player.heal(1);
+        sound.playHeal(false);
+        particles.emitRing(this.x, this.y, '#ff9429', 42, 0.25);
+        particles.emitSparks(this.x, this.y, 12, '#ff9429', 80, 220, 120);
+        particles.addFloatingText(this.x, this.y - 14, '+1 HP', '#ffad42', 1.08);
+        return { scoreDelta: SCORE_VALUES.CARROT, isGem: false };
+
+      case PickupKind.GOLDEN_CARROT:
+        player.heal(player.maxHp);
+        sound.playHeal(true);
+        particles.emitRing(this.x, this.y, '#ffe85c', 64, 0.34);
+        particles.emitSparks(this.x, this.y, 20, '#ffe85c', 100, 280, 100);
+        particles.addFloatingText(this.x, this.y - 16, 'FULL HP!', '#fff275', 1.25);
+        return { scoreDelta: SCORE_VALUES.GOLDEN_CARROT, isGem: false };
+
+      case PickupKind.AMMO_BOUNCER:
+        player.addAmmo(WeaponId.BOUNCER, 20);
+        sound.playPowerup();
+        particles.emitSparks(this.x, this.y, 12, '#ccff3d', 80, 220, 160);
+        particles.addFloatingText(this.x, this.y - 12, '+20 BOUNCER', '#ccff3d', 1.05);
+        return { scoreDelta: SCORE_VALUES.AMMO, isGem: false };
+
+      case PickupKind.AMMO_TOASTER:
+        player.addAmmo(WeaponId.TOASTER, 25);
+        sound.playPowerup();
+        particles.emitSparks(this.x, this.y, 12, '#ff7b29', 80, 220, 160);
+        particles.addFloatingText(this.x, this.y - 12, '+25 TOASTER', '#ff9242', 1.05);
+        return { scoreDelta: SCORE_VALUES.AMMO, isGem: false };
+
+      case PickupKind.AMMO_RF:
+        player.addAmmo(WeaponId.RF_MISSILE, 12);
+        sound.playPowerup();
+        particles.emitSparks(this.x, this.y, 14, '#ff3b6b', 90, 240, 160);
+        particles.addFloatingText(this.x, this.y - 12, '+12 RF MISSILES', '#ff5780', 1.08);
+        return { scoreDelta: SCORE_VALUES.AMMO, isGem: false };
+
+      case PickupKind.SHIELD:
+        player.grantShield();
+        sound.playPowerup();
+        particles.emitRing(this.x, this.y, '#3ef8ff', 68, 0.36);
+        particles.emitSparks(this.x, this.y, 18, '#5cffff', 90, 250, 90);
+        particles.addFloatingText(this.x, this.y - 16, 'ENERGY SHIELD!', '#52ffff', 1.2);
+        return { scoreDelta: SCORE_VALUES.SHIELD, isGem: false };
+
+      case PickupKind.BIRD_CAGE:
+        player.hasBird = true;
+        bird.activate(this.x, this.y - 12);
+        sound.playPowerup();
+        particles.emitRing(this.x, this.y, '#4ad2ff', 72, 0.38);
+        particles.emitSparks(this.x, this.y, 20, '#72e1ff', 100, 270, 90);
+        particles.addFloatingText(this.x, this.y - 18, 'BLUE BIRD BUDDY!', '#6ce1ff', 1.22);
+        return { scoreDelta: SCORE_VALUES.BIRD, isGem: false };
+    }
+  }
+}

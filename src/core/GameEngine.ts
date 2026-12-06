@@ -1,0 +1,596 @@
+import { FIXED_DT, MAX_FRAME_DT, PHYSICS, TILE_SIZE } from './constants';
+import { GameScreen } from './types';
+import type { BestRecord, HudState, StageClearSummary } from './types';
+import { Camera } from './Camera';
+import { InputManager } from '../input/InputManager';
+import { SoundEngine } from '../audio/SoundEngine';
+import { Renderer } from '../rendering/Renderer';
+import { ParticleSystem } from '../rendering/ParticleSystem';
+import { Player } from '../entities/Player';
+import { BirdCompanion } from '../entities/Companion';
+import { Enemy } from '../entities/Enemy';
+import { Pickup } from '../entities/Pickup';
+import { InteractiveProp } from '../entities/Interactive';
+import { ProjectileKind, updateProjectile } from '../entities/Projectile';
+import type { Projectile } from '../entities/Projectile';
+import { PickupKind } from '../levels/LevelTypes';
+import type { LevelData } from '../levels/LevelTypes';
+import { createWorld1Level1 } from '../levels/world1_level1';
+
+export interface EngineCallbacks {
+  onScreenChange: (screen: GameScreen) => void;
+  onHudUpdate: (hud: HudState) => void;
+  onStageClear: (summary: StageClearSummary) => void;
+  onGameOver: (score: number, gems: number, timeSeconds: number) => void;
+}
+
+const STORAGE_KEY = 'neon_jack_records_v1';
+
+export class GameEngine {
+  readonly input: InputManager;
+  readonly sound: SoundEngine;
+  readonly renderer: Renderer;
+  readonly camera = new Camera();
+  readonly particles = new ParticleSystem();
+
+  private callbacks: EngineCallbacks;
+  private screen: GameScreen = GameScreen.TITLE;
+  private level: LevelData;
+  private player: Player;
+  private bird = new BirdCompanion();
+  private enemies: Enemy[] = [];
+  private pickups: Pickup[] = [];
+  private props: InteractiveProp[] = [];
+  private projectiles: Projectile[] = [];
+
+  private score = 0;
+  private gemsCollected = 0;
+  private totalGems = 0;
+  private elapsedTime = 0;
+  private checkpointsHit = 0;
+  private goalClearTimer = -1;
+  private animTime = 0;
+  private accumulator = 0;
+  private lastTimestamp = 0;
+  private rafId: number | null = null;
+  private hudSyncTimer = 0;
+
+  constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
+    this.callbacks = callbacks;
+    this.sound = new SoundEngine();
+    this.input = new InputManager(() => this.sound.unlock());
+    this.renderer = new Renderer(canvas);
+
+    this.level = createWorld1Level1();
+    this.player = new Player(
+      this.level.spawn.tx * TILE_SIZE,
+      this.level.spawn.ty * TILE_SIZE
+    );
+    this.loadLevel(this.level);
+
+    const vp = this.renderer.resize();
+    this.camera.setViewport(vp.width, vp.height);
+    this.camera.snapTo(this.player.centerX, this.player.centerY, this.player.facing, this.level);
+
+    window.addEventListener('resize', () => {
+      const dims = this.renderer.resize();
+      this.camera.setViewport(dims.width, dims.height);
+    });
+  }
+
+  start(): void {
+    if (this.rafId !== null) return;
+    this.lastTimestamp = performance.now();
+    const tick = (now: number) => {
+      const rawDt = (now - this.lastTimestamp) / 1000;
+      this.lastTimestamp = now;
+      const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+
+      this.stepFrame(frameDt);
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+    this.callbacks.onScreenChange(this.screen);
+    this.emitHud();
+  }
+
+  getScreen(): GameScreen {
+    return this.screen;
+  }
+
+  startLevel(levelId: string): void {
+    this.sound.unlock();
+    // Phase 1 ships World 1 Level 1; additional levels plug into this factory in Phase 2
+    if (levelId === 'w1-l1') {
+      this.level = createWorld1Level1();
+    } else {
+      this.level = createWorld1Level1();
+    }
+    this.loadLevel(this.level);
+    this.setScreen(GameScreen.PLAYING);
+    this.sound.startMusic();
+    this.emitHud();
+  }
+
+  restartLevel(): void {
+    this.startLevel(this.level.id);
+  }
+
+  openLevelSelect(): void {
+    this.sound.unlock();
+    this.input.resetAll();
+    this.setScreen(GameScreen.LEVEL_SELECT);
+  }
+
+  returnToTitle(): void {
+    this.sound.stopMusic();
+    this.input.resetAll();
+    this.loadLevel(createWorld1Level1());
+    this.setScreen(GameScreen.TITLE);
+  }
+
+  togglePause(): void {
+    if (this.screen === GameScreen.PLAYING) {
+      this.input.resetAll();
+      this.setScreen(GameScreen.PAUSED);
+    } else if (this.screen === GameScreen.PAUSED) {
+      this.input.clearTransient();
+      this.setScreen(GameScreen.PLAYING);
+    }
+  }
+
+  cycleWeaponFromHud(): void {
+    if (this.screen !== GameScreen.PLAYING) return;
+    this.sound.unlock();
+    this.player.cycleWeapon(this.sound);
+    this.emitHud();
+  }
+
+  getBestRecord(levelId: string): BestRecord | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const map = JSON.parse(raw) as Record<string, BestRecord>;
+      return map[levelId] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveBestRecord(levelId: string, summary: StageClearSummary): void {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const map: Record<string, BestRecord> = raw ? (JSON.parse(raw) as Record<string, BestRecord>) : {};
+      const prev = map[levelId];
+      const rankWeight = { S: 4, A: 3, B: 2, C: 1 };
+      const bestRank =
+        prev && rankWeight[prev.rank] > rankWeight[summary.rank] ? prev.rank : summary.rank;
+      map[levelId] = {
+        score: Math.max(prev?.score ?? 0, summary.totalScore),
+        bestTime: prev ? Math.min(prev.bestTime, summary.timeSeconds) : summary.timeSeconds,
+        rank: bestRank,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore private browsing storage failures
+    }
+  }
+
+  private loadLevel(level: LevelData): void {
+    this.level = level;
+    this.particles.clear();
+    this.projectiles = [];
+    this.bird.deactivate();
+
+    const spawnX = level.spawn.tx * TILE_SIZE + (TILE_SIZE - PHYSICS.PLAYER_WIDTH) * 0.5;
+    const spawnY = (level.spawn.ty + 1) * TILE_SIZE - PHYSICS.PLAYER_HEIGHT;
+    this.player.resetFull(spawnX, spawnY);
+
+    this.enemies = level.enemies.map((s) => new Enemy(s));
+    this.pickups = level.pickups.map((s) => new Pickup(s));
+    this.props = level.props.map((s, idx) => new InteractiveProp(s, idx));
+
+    this.totalGems = this.pickups.filter((p) => p.kind === PickupKind.GEM).length;
+    this.gemsCollected = 0;
+    this.score = 0;
+    this.elapsedTime = 0;
+    this.checkpointsHit = 0;
+    this.goalClearTimer = -1;
+    this.accumulator = 0;
+
+    this.camera.snapTo(this.player.centerX, this.player.centerY, 1, this.level);
+  }
+
+  private setScreen(next: GameScreen): void {
+    this.screen = next;
+    this.callbacks.onScreenChange(next);
+  }
+
+  private stepFrame(frameDt: number): void {
+    this.animTime += frameDt;
+
+    // Scenic live showcase on Title / Level Select
+    if (this.screen === GameScreen.TITLE || this.screen === GameScreen.LEVEL_SELECT) {
+      const showcaseX = 280 + ((this.animTime * 42) % 1400);
+      this.camera.update(showcaseX, 15.5 * TILE_SIZE, 120, 1, false, this.level, frameDt);
+      for (const pickup of this.pickups) pickup.update(this.animTime);
+      this.particles.update(frameDt);
+      return;
+    }
+
+    if (this.screen === GameScreen.PAUSED) {
+      const input = this.input.poll();
+      if (input.pausePressed) this.togglePause();
+      return;
+    }
+
+    if (this.screen !== GameScreen.PLAYING) {
+      this.particles.update(frameDt);
+      return;
+    }
+
+    this.accumulator += frameDt;
+    while (this.accumulator >= FIXED_DT) {
+      this.fixedUpdate(FIXED_DT);
+      this.accumulator -= FIXED_DT;
+      if (this.screen !== GameScreen.PLAYING) break;
+    }
+
+    this.hudSyncTimer += frameDt;
+    if (this.hudSyncTimer >= 0.06) {
+      this.hudSyncTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private fixedUpdate(dt: number): void {
+    const input = this.input.poll();
+
+    if (input.pausePressed && this.goalClearTimer < 0) {
+      this.togglePause();
+      return;
+    }
+
+    // Celebration countdown after touching Goal Sign
+    if (this.goalClearTimer >= 0) {
+      this.goalClearTimer -= dt;
+      this.player.vx *= Math.pow(0.88, dt * 60);
+      this.particles.update(dt);
+      for (const prop of this.props) prop.update(dt);
+      if (Math.random() < 0.16) {
+        const fx = this.player.centerX + (Math.random() - 0.5) * 260;
+        const fy = this.player.y - 40 - Math.random() * 140;
+        const colors = ['#38f8ff', '#42ff96', '#ffe552', '#ff4778'];
+        this.particles.emitExplosion(fx, fy, false, colors[Math.floor(Math.random() * colors.length)]);
+      }
+      if (this.goalClearTimer <= 0) {
+        this.completeStage();
+      }
+      return;
+    }
+
+    this.elapsedTime += dt;
+
+    // 1. Update Neon Jack
+    const newShots = this.player.update(
+      input,
+      this.level,
+      this.particles,
+      this.sound,
+      dt,
+      (intensity, duration) => this.camera.shake(intensity, duration)
+    );
+    if (newShots.length > 0) {
+      this.projectiles.push(...newShots);
+    }
+
+    // Fall-out-of-world safety net
+    if (this.player.y > this.level.height * TILE_SIZE + 80) {
+      this.player.shieldHits = 0;
+      this.player.invulnTimer = 0;
+      this.player.takeDamage(
+        1,
+        this.player.centerX,
+        this.particles,
+        this.sound,
+        (i, d) => this.camera.shake(i, d)
+      );
+      if (!this.player.dead) {
+        this.player.respawnAtCheckpoint();
+        this.camera.snapTo(this.player.centerX, this.player.centerY, 1, this.level);
+      }
+    }
+
+    // Check death / game over
+    if (this.player.dead) {
+      this.sound.stopMusic();
+      this.particles.emitExplosion(this.player.centerX, this.player.centerY, true, '#ff385c');
+      this.emitHud();
+      this.setScreen(GameScreen.GAME_OVER);
+      this.callbacks.onGameOver(this.score, this.gemsCollected, this.elapsedTime);
+      return;
+    }
+
+    // 2. Update Blue Bird Companion
+    const birdShot = this.bird.update(this.player, this.enemies, this.particles, this.sound, dt);
+    if (birdShot) {
+      this.projectiles.push(birdShot);
+    }
+
+    // 3. Update Interactive Props (springs, boost pads, checkpoints, goal)
+    for (const prop of this.props) {
+      prop.update(dt);
+      if (aabbOverlap(this.player.x, this.player.y, this.player.w, this.player.h, prop.x, prop.y, prop.w, prop.h)) {
+        const res = prop.interact(this.player, this.particles, this.sound, (i, d) =>
+          this.camera.shake(i, d)
+        );
+        this.score += res.scoreDelta;
+        if (res.checkpointHit) this.checkpointsHit++;
+        if (res.goalReached) {
+          this.goalClearTimer = 1.45;
+          this.emitHud();
+        }
+      }
+    }
+
+    // 4. Update & Collect Pickups
+    for (const pickup of this.pickups) {
+      if (pickup.collected) continue;
+      pickup.update(this.animTime);
+      if (
+        circleRectOverlap(
+          pickup.x,
+          pickup.y,
+          pickup.radius + 4,
+          this.player.x,
+          this.player.y,
+          this.player.w,
+          this.player.h
+        )
+      ) {
+        const res = pickup.collect(this.player, this.bird, this.particles, this.sound);
+        this.score += res.scoreDelta;
+        if (res.isGem) this.gemsCollected++;
+      }
+    }
+
+    // 5. Update Robotic Turtles & Player Contact
+    for (const enemy of this.enemies) {
+      if (!enemy.alive) continue;
+      const enemyShot = enemy.update(this.player, this.level, this.particles, dt);
+      if (enemyShot) {
+        this.projectiles.push(enemyShot);
+      }
+
+      if (
+        aabbOverlap(
+          this.player.x + 2,
+          this.player.y + 2,
+          this.player.w - 4,
+          this.player.h - 4,
+          enemy.x + 3,
+          enemy.y + 4,
+          enemy.w - 6,
+          enemy.h - 6
+        )
+      ) {
+        this.player.takeDamage(
+          1,
+          enemy.centerX,
+          this.particles,
+          this.sound,
+          (i, d) => this.camera.shake(i, d)
+        );
+      }
+    }
+
+    // 6. Update Projectiles & Combat Collisions
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      const step = updateProjectile(proj, this.level, this.particles, this.sound, dt);
+
+      if (step.explodedAt && proj.splashRadius > 0) {
+        this.applySplashDamage(step.explodedAt.x, step.explodedAt.y, proj.splashRadius, proj.damage);
+      }
+
+      if (step.remove) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (proj.fromPlayer) {
+        let removeNow = false;
+        for (const enemy of this.enemies) {
+          if (!enemy.alive || proj.hitIds.has(enemy.id)) continue;
+          if (
+            circleRectOverlap(
+              proj.x,
+              proj.y,
+              proj.radius,
+              enemy.x,
+              enemy.y,
+              enemy.w,
+              enemy.h
+            )
+          ) {
+            proj.hitIds.add(enemy.id);
+            const killed = enemy.takeDamage(proj.damage, this.particles, this.sound);
+            if (killed) {
+              this.score += enemy.scoreValue;
+              this.camera.shake(4, 0.14);
+            }
+
+            if (proj.kind === ProjectileKind.RF_MISSILE) {
+              this.particles.emitExplosion(proj.x, proj.y, true, '#ff486c');
+              this.sound.playExplosion(true);
+              this.camera.shake(5.5, 0.18);
+              this.applySplashDamage(proj.x, proj.y, proj.splashRadius, proj.damage * 0.7, enemy.id);
+              removeNow = true;
+              break;
+            }
+
+            if (!proj.pierce) {
+              removeNow = true;
+              break;
+            }
+          }
+        }
+        if (removeNow) {
+          this.projectiles.splice(i, 1);
+        }
+      } else {
+        // Enemy bolt vs Player
+        if (
+          circleRectOverlap(
+            proj.x,
+            proj.y,
+            proj.radius,
+            this.player.x,
+            this.player.y,
+            this.player.w,
+            this.player.h
+          )
+        ) {
+          this.player.takeDamage(
+            1,
+            proj.x,
+            this.particles,
+            this.sound,
+            (i2, d2) => this.camera.shake(i2, d2)
+          );
+          this.particles.emitSparks(proj.x, proj.y, 8, proj.color, 70, 190, 200);
+          this.projectiles.splice(i, 1);
+        }
+      }
+    }
+
+    // 7. Update Particles & Dynamic Look-Ahead Camera
+    this.particles.update(dt);
+    this.camera.update(
+      this.player.centerX,
+      this.player.centerY,
+      this.player.vx,
+      this.player.facing,
+      this.player.crouching,
+      this.level,
+      dt
+    );
+  }
+
+  private applySplashDamage(
+    x: number,
+    y: number,
+    radius: number,
+    damage: number,
+    ignoreId?: number
+  ): void {
+    for (const enemy of this.enemies) {
+      if (!enemy.alive || enemy.id === ignoreId) continue;
+      const dist = Math.hypot(enemy.centerX - x, enemy.centerY - y);
+      if (dist <= radius + 16) {
+        const killed = enemy.takeDamage(damage, this.particles, this.sound);
+        if (killed) this.score += enemy.scoreValue;
+      }
+    }
+  }
+
+  private completeStage(): void {
+    this.sound.stopMusic();
+    const gemBonus = this.gemsCollected * 120;
+    const timeBonus = Math.max(0, Math.round((this.level.parTime * 1.9 - this.elapsedTime) * 35));
+    const healthBonus = this.player.hp * 250 + this.player.shieldHits * 200;
+    const totalScore = this.score + gemBonus + timeBonus + healthBonus;
+
+    let rank: 'S' | 'A' | 'B' | 'C' = 'C';
+    if (totalScore >= 8200 && this.elapsedTime <= this.level.parTime * 1.2) {
+      rank = 'S';
+    } else if (totalScore >= 5800) {
+      rank = 'A';
+    } else if (totalScore >= 3600) {
+      rank = 'B';
+    }
+
+    const summary: StageClearSummary = {
+      worldTitle: this.level.worldTitle,
+      levelTitle: this.level.levelTitle,
+      baseScore: this.score,
+      gemsCollected: this.gemsCollected,
+      totalGems: this.totalGems,
+      gemBonus,
+      timeSeconds: this.elapsedTime,
+      timeBonus,
+      hpRemaining: this.player.hp,
+      healthBonus,
+      totalScore,
+      rank,
+    };
+
+    this.saveBestRecord(this.level.id, summary);
+    this.setScreen(GameScreen.STAGE_CLEAR);
+    this.callbacks.onStageClear(summary);
+  }
+
+  private emitHud(): void {
+    this.callbacks.onHudUpdate({
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      shieldHits: this.player.shieldHits,
+      hasBird: this.player.hasBird,
+      weapon: this.player.weapon,
+      ammo: { ...this.player.ammo },
+      score: this.score,
+      gems: this.gemsCollected,
+      totalGems: this.totalGems,
+      elapsedTime: this.elapsedTime,
+      speedRatio: this.player.speedRatio,
+      worldTitle: this.level.worldTitle,
+      levelTitle: this.level.levelTitle,
+      checkpointReached: this.checkpointsHit,
+    });
+  }
+
+  private render(): void {
+    this.renderer.render({
+      level: this.level,
+      camera: this.camera,
+      player: this.player,
+      bird: this.bird,
+      enemies: this.enemies,
+      pickups: this.pickups,
+      props: this.props,
+      projectiles: this.projectiles,
+      particles: this.particles,
+      time: this.animTime,
+    });
+  }
+}
+
+function aabbOverlap(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number
+): boolean {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+function circleRectOverlap(
+  cx: number,
+  cy: number,
+  r: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): boolean {
+  const closestX = Math.max(rx, Math.min(cx, rx + rw));
+  const closestY = Math.max(ry, Math.min(cy, ry + rh));
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  return dx * dx + dy * dy <= r * r;
+}
