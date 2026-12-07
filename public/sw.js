@@ -1,4 +1,4 @@
-const CACHE_NAME = 'neon-jack-v3';
+const CACHE_NAME = 'neon-jack-v4';
 const CORE_ASSETS = [
   './',
   './index.html',

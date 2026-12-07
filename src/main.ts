@@ -13,6 +13,7 @@ function bootstrap(): void {
   const ui = new UIManager({
     onPlayNow: () => engine?.startLevel('w1-l1'),
     onSelectLevel: (levelId) => engine?.startLevel(levelId),
+    onNextLevel: () => engine?.startNextLevel(),
     onOpenLevelSelect: () => engine?.openLevelSelect(),
     onReturnTitle: () => engine?.returnToTitle(),
     onTogglePause: () => engine?.togglePause(),
@@ -31,14 +32,13 @@ function bootstrap(): void {
   engine = new GameEngine(canvas, {
     onScreenChange: (screen) => ui.setScreen(screen),
     onHudUpdate: (hud) => ui.updateHud(hud),
-    onStageClear: (summary) => ui.showStageClear(summary),
+    onStageClear: (summary, hasNextWorld) => ui.showStageClear(summary, hasNextWorld),
     onGameOver: (score, gems, time) => ui.showGameOver(score, gems, time),
   });
 
   engine.input.bindTouchControls(ui.getTouchDom());
   engine.start();
 
-  // Attempt native landscape screen orientation lock when running installed fullscreen PWA
   const orient = screen.orientation as ScreenOrientation & {
     lock?: (orientation: string) => Promise<void>;
   };
@@ -52,7 +52,6 @@ function bootstrap(): void {
     );
   }
 
-  // Register Service Worker for offline-ready iOS/PWA installation
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

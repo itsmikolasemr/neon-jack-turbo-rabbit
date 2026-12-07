@@ -15,14 +15,14 @@ import { InteractiveProp } from '../entities/Interactive';
 import { Destructible } from '../entities/Destructible';
 import { ProjectileKind, updateProjectile } from '../entities/Projectile';
 import type { Projectile } from '../entities/Projectile';
-import { PickupKind } from '../levels/LevelTypes';
+import { PickupKind, PropKind } from '../levels/LevelTypes';
 import type { LevelData } from '../levels/LevelTypes';
-import { createWorld1Level1 } from '../levels/world1_level1';
+import { getNextLevelId, loadLevelById } from '../levels/LevelLoader';
 
 export interface EngineCallbacks {
   onScreenChange: (screen: GameScreen) => void;
   onHudUpdate: (hud: HudState) => void;
-  onStageClear: (summary: StageClearSummary) => void;
+  onStageClear: (summary: StageClearSummary, hasNextWorld: boolean) => void;
   onGameOver: (score: number, gems: number, timeSeconds: number) => void;
 }
 
@@ -66,7 +66,7 @@ export class GameEngine {
     this.input = new InputManager(() => this.sound.unlock());
     this.renderer = new Renderer(canvas);
 
-    this.level = createWorld1Level1();
+    this.level = loadLevelById('w1-l1');
     this.player = new Player(
       this.level.spawn.tx * TILE_SIZE,
       this.level.spawn.ty * TILE_SIZE
@@ -107,15 +107,20 @@ export class GameEngine {
 
   startLevel(levelId: string): void {
     this.sound.unlock();
-    if (levelId === 'w1-l1') {
-      this.level = createWorld1Level1();
-    } else {
-      this.level = createWorld1Level1();
-    }
+    this.level = loadLevelById(levelId);
     this.loadLevel(this.level);
     this.setScreen(GameScreen.PLAYING);
     this.sound.startMusic();
     this.emitHud();
+  }
+
+  startNextLevel(): void {
+    const nextId = getNextLevelId(this.level.id);
+    if (nextId) {
+      this.startLevel(nextId);
+    } else {
+      this.openLevelSelect();
+    }
   }
 
   restartLevel(): void {
@@ -131,7 +136,7 @@ export class GameEngine {
   returnToTitle(): void {
     this.sound.stopMusic();
     this.input.resetAll();
-    this.loadLevel(createWorld1Level1());
+    this.loadLevel(loadLevelById('w1-l1'));
     this.setScreen(GameScreen.TITLE);
   }
 
@@ -350,9 +355,34 @@ export class GameEngine {
       this.projectiles.push(birdShot);
     }
 
-    // 3. Update Interactive Props (springs, boost pads, checkpoints, goal)
+    // 3. Update Interactive Props (vines, magic hats, speed tubes, mushrooms, springs, boosts, checkpoints, goal)
     for (const prop of this.props) {
-      prop.update(dt);
+      prop.update(dt, this.player.attachedVine === prop);
+
+      // Interactive Vine grab check (grab when jumping/airborne near swaying vine)
+      if (prop.kind === PropKind.VINE) {
+        if (
+          !this.player.attachedVine &&
+          !this.player.activeTube &&
+          !this.player.grounded &&
+          this.player.vineGrabCooldown <= 0
+        ) {
+          const handX = this.player.centerX;
+          const handY = this.player.y + 10;
+          for (let s = 2; s <= 10; s++) {
+            const ratio = s / 10;
+            const pt = prop.getVinePoint(ratio);
+            if (Math.hypot(handX - pt.x, handY - pt.y) < 25) {
+              this.player.grabVine(prop, ratio, this.sound);
+              break;
+            }
+          }
+        }
+        continue;
+      }
+
+      if (this.player.activeTube) continue;
+
       if (
         aabbOverlap(
           this.player.x,
@@ -370,6 +400,13 @@ export class GameEngine {
         );
         this.score += res.scoreDelta;
         if (res.checkpointHit) this.checkpointsHit++;
+        if (res.warpedTo) {
+          this.player.warpTo(res.warpedTo.x, res.warpedTo.y);
+          this.camera.snapTo(this.player.centerX, this.player.centerY, this.level);
+        }
+        if (res.enteredTube) {
+          this.player.enterSpeedTube(res.enteredTube);
+        }
         if (res.goalReached) {
           this.goalClearTimer = 1.45;
           this.emitHud();
@@ -615,7 +652,7 @@ export class GameEngine {
 
     this.saveBestRecord(this.level.id, summary);
     this.setScreen(GameScreen.STAGE_CLEAR);
-    this.callbacks.onStageClear(summary);
+    this.callbacks.onStageClear(summary, Boolean(getNextLevelId(this.level.id)));
   }
 
   private emitHud(): void {

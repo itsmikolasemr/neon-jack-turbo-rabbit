@@ -7,6 +7,7 @@ import type { TouchControlsDom } from '../input/InputManager';
 export interface UIActions {
   onPlayNow: () => void;
   onSelectLevel: (levelId: string) => void;
+  onNextLevel: () => void;
   onOpenLevelSelect: () => void;
   onReturnTitle: () => void;
   onTogglePause: () => void;
@@ -112,7 +113,6 @@ export class UIManager {
   }
 
   updateHud(hud: HudState): void {
-    // Health carrots (only rebuild SVG slots when HP changes)
     if (hud.hp !== this.lastHp) {
       this.lastHp = hud.hp;
       let html = '';
@@ -123,7 +123,6 @@ export class UIManager {
       this.hudCarrotsEl.innerHTML = html;
     }
 
-    // Power-up status badges (Shield & Blue Bird)
     if (hud.shieldHits !== this.lastShield || hud.hasBird !== this.lastBird) {
       this.lastShield = hud.shieldHits;
       this.lastBird = hud.hasBird;
@@ -137,7 +136,6 @@ export class UIManager {
       this.hudBadgesEl.innerHTML = parts.join('');
     }
 
-    // Weapon & ammo display
     const spec = WEAPONS[hud.weapon];
     if (hud.weapon !== this.lastWeapon) {
       this.lastWeapon = hud.weapon;
@@ -150,13 +148,12 @@ export class UIManager {
     }
     this.hudWeaponAmmoEl.textContent = spec.unlimited ? '∞' : String(hud.ammo[hud.weapon]);
 
-    // Score, Gems, Timer
     this.hudScoreEl.textContent = String(hud.score).padStart(6, '0');
     this.hudGemsEl.textContent = `${hud.gems}/${hud.totalGems}`;
     this.hudTimerEl.textContent = formatTime(hud.elapsedTime);
   }
 
-  showStageClear(summary: StageClearSummary): void {
+  showStageClear(summary: StageClearSummary, hasNextWorld: boolean): void {
     must('clear-level-subtitle').textContent = `${summary.worldTitle} · ${summary.levelTitle}`;
     must('clear-rank').textContent = summary.rank;
     must('clear-rank').dataset.rank = summary.rank;
@@ -165,6 +162,8 @@ export class UIManager {
     must('clear-time').textContent = `${formatTime(summary.timeSeconds)} (+${summary.timeBonus})`;
     must('clear-health').textContent = `${summary.hpRemaining} HP (+${summary.healthBonus})`;
     must('clear-total-score').textContent = summary.totalScore.toLocaleString();
+    const nextBtn = document.getElementById('btn-clear-next');
+    if (nextBtn) nextBtn.classList.toggle('hidden', !hasNextWorld);
   }
 
   showGameOver(score: number, gems: number, timeSeconds: number): void {
@@ -262,6 +261,9 @@ export class UIManager {
     });
 
     // Stage Clear buttons
+    document.getElementById('btn-clear-next')?.addEventListener('click', () => {
+      this.actions.onNextLevel();
+    });
     must('btn-clear-replay').addEventListener('click', () => this.actions.onRestart());
     must('btn-clear-levels').addEventListener('click', () => this.actions.onOpenLevelSelect());
 

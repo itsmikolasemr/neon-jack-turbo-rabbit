@@ -79,12 +79,12 @@ export class Destructible {
     sound.playCrateBreak(isCrystal);
     particles.emitCrateShatter(this.centerX, this.centerY, isCrystal);
 
-    // Pop out hidden reward (or a triad of sparkling gems for Gem crates!)
+    // Pop out hidden reward (or a sparkling Red/Green/Blue triad for Gem crates!)
     const spawned: Pickup[] = [];
     if (this.reward === PickupKind.GEM) {
-      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX - 18, this.centerY));
-      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX, this.centerY - 10));
-      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX + 18, this.centerY));
+      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX - 18, this.centerY, 'red'));
+      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX, this.centerY - 10, 'green'));
+      spawned.push(Pickup.createPopped(PickupKind.GEM, this.centerX + 18, this.centerY, 'blue'));
     } else {
       spawned.push(Pickup.createPopped(this.reward, this.centerX, this.centerY));
     }

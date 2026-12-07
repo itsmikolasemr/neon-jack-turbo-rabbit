@@ -83,14 +83,22 @@ export class Renderer {
     const camX = scene.camera.renderX;
     const camY = scene.camera.renderY;
 
-    // 1. Multi-layer Parallax Backdrop (sky, alien peaks, temple ruins, waterfalls, fireflies)
-    this.bg.render(ctx, camX, camY, this.logicalWidth, this.logicalHeight, scene.time);
+    // 1. Multi-layer Parallax Backdrop (themed per world!)
+    this.bg.render(
+      ctx,
+      camX,
+      camY,
+      this.logicalWidth,
+      this.logicalHeight,
+      scene.time,
+      scene.level.theme
+    );
 
     // 2. World-space layers
     ctx.save();
     ctx.translate(-camX, -camY);
 
-    // Solid tiles, slopes, bridges, waterfalls, crystal spires
+    // Solid tiles, slopes, bridges, conveyors, waterfalls, crystal spires
     this.tiles.render(
       ctx,
       scene.level,
@@ -101,16 +109,21 @@ export class Renderer {
       scene.time
     );
 
-    // Non-blocking environmental scenery (mossy pillars, crystal clusters, hanging vines, exotic flowers)
+    // Non-blocking environmental scenery (pillars, crystals, vines, flowers, torches, pylons, giant flora)
     this.decor.renderBackgroundDecor(ctx, scene.level.decor, camX, this.logicalWidth, scene.time);
 
-    // Interactive props (springs, boost pads, checkpoints, goal sign)
+    // Interactive props (springs, boost pads, vines, magic hats, speed tubes, bouncy mushrooms, checkpoints, goal)
     for (const prop of scene.props) {
-      if (prop.x + prop.w < camX - 60 || prop.x > camX + this.logicalWidth + 60) continue;
-      this.sprites.drawProp(ctx, prop, scene.time);
+      if (
+        prop.tubePoints.length === 0 &&
+        (prop.x + prop.w < camX - 120 || prop.x > camX + this.logicalWidth + 120)
+      ) {
+        continue;
+      }
+      this.sprites.drawProp(ctx, prop, scene.time, scene.level.theme);
     }
 
-    // Destructible Wooden Crates & Crystal Tech Monitors
+    // Destructible Wooden & Sci-Fi Icon Crates
     for (const d of scene.destructibles) {
       if (d.broken) continue;
       if (d.x + d.w < camX - 60 || d.x > camX + this.logicalWidth + 60) continue;
@@ -127,11 +140,11 @@ export class Renderer {
     // Speed afterimages behind Neon Jack
     this.drawAfterimages(ctx, scene.particles);
 
-    // Robotic Turtle enemies
+    // Themed Robotic Turtle enemies (Armored, Cyber, Knight, Botanical)
     for (const enemy of scene.enemies) {
       if (!enemy.alive) continue;
       if (enemy.x + enemy.w < camX - 80 || enemy.x > camX + this.logicalWidth + 80) continue;
-      this.sprites.drawEnemy(ctx, enemy, scene.time);
+      this.sprites.drawEnemy(ctx, enemy, scene.time, scene.level.theme);
     }
 
     // Hero: Neon Jack & Blue Bird Companion

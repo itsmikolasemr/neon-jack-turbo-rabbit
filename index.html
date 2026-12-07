@@ -121,13 +121,13 @@
       <!-- TITLE SCREEN OVERLAY -->
       <section id="screen-title" class="overlay-screen">
         <div class="title-layout">
-          <div class="title-eyebrow">WORLD 1 · CRYSTAL JUNGLE BUILD</div>
+          <div class="title-eyebrow">4 PLAYABLE WORLDS · RETRO-MODERN HD EDITION</div>
           <h1 class="game-logo">
             <span class="logo-main">NEON JACK</span>
             <span class="logo-sub">TURBO RABBIT</span>
           </h1>
           <p class="title-tagline">
-            Blazing slope momentum, ricochet plasma firepower, and robotic turtle chaos at 60 FPS.
+            Blazing slope momentum, Helicopter Ears, hanging vines, magic warp hats, and 4 iconic worlds at 60 FPS.
           </p>
 
           <div class="title-actions">
@@ -135,26 +135,26 @@
               PLAY CRYSTAL JUNGLE
             </button>
             <button id="btn-title-levels" class="btn-secondary" type="button">
-              LEVEL SELECT
+              WORLD SELECT (4 WORLDS)
             </button>
           </div>
 
           <div class="controls-strip" aria-label="Controls Guide">
             <span><strong>MOVE:</strong> D-Pad / A-D / Arrows</span>
-            <span><strong>JUMP + GLIDE:</strong> Tap Jump twice &amp; Hold (Helicopter Ears)</span>
+            <span><strong>JUMP + GLIDE:</strong> Double-Tap &amp; Hold Jump (Helicopter Ears)</span>
+            <span><strong>VINES:</strong> Jump to Grab · Up/Down Climb · Left/Right Swing</span>
             <span><strong>FIRE:</strong> Fire / X / Shift</span>
-            <span><strong>WEAPON:</strong> WPN / Q / 1-4</span>
           </div>
         </div>
       </section>
 
-      <!-- LEVEL SELECT SCREEN (4 PLANNED WORLDS) -->
+      <!-- LEVEL SELECT SCREEN (4 PLAYABLE WORLDS) -->
       <section id="screen-level-select" class="overlay-screen hidden">
         <div class="panel-shell panel-wide">
           <div class="panel-header">
             <div>
               <div class="panel-kicker">GALACTIC CAMPAIGN</div>
-              <h2 class="panel-title">SELECT WORLD &amp; ACT</h2>
+              <h2 class="panel-title">SELECT WORLD</h2>
             </div>
             <button id="btn-levels-back" class="btn-ghost" type="button">BACK</button>
           </div>
@@ -180,13 +180,13 @@
               </button>
             </div>
             <div class="pause-toggles">
-              <button id="btn-pause-levels" class="btn-ghost" type="button">Level Select</button>
+              <button id="btn-pause-levels" class="btn-ghost" type="button">World Select</button>
               <button id="btn-pause-title" class="btn-ghost" type="button">Title Screen</button>
             </div>
           </div>
 
           <div class="pause-tip">
-            Tip: Press &amp; hold <strong>JUMP</strong> mid-air for <strong>Helicopter Ears</strong> glide! Shoot crates &amp; peek behind jungle ferns for secrets.
+            Tip: Jump into glowing <strong>Vines</strong> to swing/climb, jump into purple <strong>Magic Hats</strong> to warp to secret vaults, and hold <strong>JUMP</strong> mid-air for <strong>Helicopter Ears</strong>!
           </div>
         </div>
       </section>
@@ -212,9 +212,12 @@
             </dl>
           </div>
 
-          <div class="pause-toggles">
-            <button id="btn-clear-replay" class="btn-primary" type="button">PLAY AGAIN</button>
-            <button id="btn-clear-levels" class="btn-secondary" type="button">LEVEL SELECT</button>
+          <div class="pause-actions">
+            <button id="btn-clear-next" class="btn-primary" type="button">NEXT WORLD →</button>
+            <div class="pause-toggles">
+              <button id="btn-clear-replay" class="btn-secondary" type="button">REPLAY</button>
+              <button id="btn-clear-levels" class="btn-ghost" type="button">WORLD SELECT</button>
+            </div>
           </div>
         </div>
       </section>

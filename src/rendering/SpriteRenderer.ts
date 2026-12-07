@@ -1,5 +1,13 @@
 import { WEAPONS } from '../core/constants';
-import { DestructibleKind, EnemyKind, PickupKind, PropKind } from '../levels/LevelTypes';
+import {
+  DestructibleKind,
+  EnemyKind,
+  GemColor,
+  PickupKind,
+  PropKind,
+  WorldThemeId,
+} from '../levels/LevelTypes';
+import type { Vec2 } from '../core/types';
 import type { Player } from '../entities/Player';
 import type { Enemy } from '../entities/Enemy';
 import type { BirdCompanion } from '../entities/Companion';
@@ -9,14 +17,17 @@ import type { Destructible } from '../entities/Destructible';
 import { ProjectileKind } from '../entities/Projectile';
 import type { Projectile } from '../entities/Projectile';
 
+const OUTLINE = '#062019';
+
 /**
- * Rich HD Procedural Vector/Arcade Sprite Renderer.
- * Renders Neon Jack, all Robotic Turtles, Blue Bird, Pickups, Interactive Props, and Projectiles
- * with dynamic animation, lighting glints, and zero placeholder art.
+ * Modernized HD 2D Arcade Sprite Renderer.
+ * Renders classic Jazz Jackrabbit-inspired Neon Jack (cel-shaded outlines, twin headband tails,
+ * LFG-2000 sci-fi blaster, Helicopter Ears, Vine Swing, Tube Dash), themed turtle variants across
+ * all 4 worlds, iconic NO-TEXT weapon/item pickups, breakable icon crates, Vines, Magic Hats,
+ * Speed Tubes, and Giant Bouncy Mushrooms.
  */
 export class SpriteRenderer {
   drawPlayer(ctx: CanvasRenderingContext2D, player: Player, time: number, renderAlpha = 1): void {
-    // Invulnerability blink effect
     if (player.invulnTimer > 0 && Math.floor(player.invulnTimer * 18) % 2 === 0) {
       return;
     }
@@ -26,40 +37,63 @@ export class SpriteRenderer {
     const deltaX = interpX - player.x;
     const deltaY = interpY - player.y;
 
-    // 1. Draw flowing red headband ribbon in world space behind Jack
-    if (player.headbandNodes.length > 1) {
+    // Special World 2 Speed Tube glowing energy-streak capsule!
+    if (player.activeTube) {
+      const cx = interpX + player.w * 0.5;
+      const cy = interpY + player.h * 0.5;
       ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      // Secondary shadow tail
-      ctx.strokeStyle = '#991029';
-      ctx.lineWidth = 6.5;
+      ctx.globalCompositeOperation = 'lighter';
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 26);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.4, '#48ffae');
+      grad.addColorStop(0.75, 'rgba(56, 248, 255, 0.55)');
+      grad.addColorStop(1, 'rgba(56, 248, 255, 0)');
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(player.headbandNodes[0].x + deltaX, player.headbandNodes[0].y + deltaY + 2);
-      for (let i = 1; i < player.headbandNodes.length; i++) {
-        ctx.lineTo(player.headbandNodes[i].x + deltaX, player.headbandNodes[i].y + deltaY + 3);
-      }
-      ctx.stroke();
+      ctx.arc(cx, cy, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
-      // Main vibrant crimson ribbon
-      ctx.strokeStyle = '#ff284c';
-      ctx.lineWidth = 5;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(time * 24 * player.facing);
+      ctx.fillStyle = '#32f282';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(player.headbandNodes[0].x + deltaX, player.headbandNodes[0].y + deltaY);
-      for (let i = 1; i < player.headbandNodes.length; i++) {
-        ctx.lineTo(player.headbandNodes[i].x + deltaX, player.headbandNodes[i].y + deltaY);
-      }
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ff2b4e';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 1.1);
       ctx.stroke();
       ctx.restore();
+      return;
     }
+
+    // 1. TWO physics-animated trailing crimson headband cloth tails!
+    this.drawHeadbandRibbon(ctx, player.headbandLower, deltaX, deltaY, '#b51434', '#ff2d52', 4.6);
+    this.drawHeadbandRibbon(ctx, player.headbandUpper, deltaX, deltaY, '#8c0d26', '#ff3b5c', 5.6);
 
     // 2. Character body transform (anchored at interpolated feet center)
     const footX = interpX + player.w * 0.5;
     const footY = interpY + player.h;
     const speedRatio = Math.min(1, Math.abs(player.vx) / 365);
-    const lean = player.grounded
-      ? player.slopeAngle * 0.65 + player.facing * speedRatio * 0.14
-      : player.facing * Math.max(-0.2, Math.min(0.2, player.vy * 0.00028));
+    const sprinting = player.grounded && speedRatio > 0.72 && !player.crouching;
+
+    // Classic forward-leaning Jazz sprint tilt!
+    let lean = 0;
+    if (player.attachedVine) {
+      lean = player.attachedVine.vineAngle * 0.75;
+    } else if (player.grounded) {
+      lean = player.slopeAngle * 0.65 + player.facing * (sprinting ? 0.24 : speedRatio * 0.13);
+    } else if (player.isHelicoptering) {
+      lean = player.facing * speedRatio * 0.1;
+    } else {
+      lean = player.facing * Math.max(-0.22, Math.min(0.24, player.vy * 0.0003));
+    }
 
     ctx.save();
     ctx.translate(footX, footY);
@@ -67,230 +101,298 @@ export class SpriteRenderer {
     ctx.scale(player.facing * player.squashX, player.squashY);
 
     const crouchOffset = player.crouching ? 15 : 0;
-    const breath = player.grounded && speedRatio < 0.1 ? Math.sin(time * 5.2) * 1.4 : 0;
+    const breath = player.grounded && speedRatio < 0.08 ? Math.sin(time * 5.2) * 1.3 : 0;
 
     // Ground contact shadow
     if (player.grounded) {
-      ctx.fillStyle = 'rgba(0, 12, 16, 0.35)';
+      ctx.fillStyle = 'rgba(0, 12, 16, 0.36)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 16, 4.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 17, 4.8, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // --- LEGS & SNEAKERS ---
+    // --- BACK ARM (red wristband; raised to grip vine when swinging!) ---
+    const torsoY = -31 + crouchOffset + breath;
+    if (player.attachedVine) {
+      ctx.save();
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 7.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-2, torsoY + 6);
+      ctx.lineTo(0, -47);
+      ctx.stroke();
+      ctx.strokeStyle = '#23c968';
+      ctx.lineWidth = 4.8;
+      ctx.stroke();
+      // Red wristband at vine grip
+      ctx.fillStyle = '#f22446';
+      roundRect(ctx, -4, -44, 8, 5, 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // --- LEGS & TURBO SNEAKERS ---
     if (!player.crouching) {
-      if (player.grounded && speedRatio > 0.88) {
-        // Classic Jazz/Sonic blazing figure-8 speed blur legs!
+      if (player.grounded && speedRatio > 0.86) {
+        // Classic 90s Jazz/Sonic blazing figure-8 speed-blur sneakers!
         ctx.save();
-        ctx.strokeStyle = 'rgba(65, 255, 148, 0.55)';
-        ctx.lineWidth = 5;
+        ctx.strokeStyle = 'rgba(48, 255, 140, 0.62)';
+        ctx.lineWidth = 5.5;
         ctx.beginPath();
-        ctx.ellipse(0, -10, 14, 9, time * 26, 0, Math.PI * 2);
+        ctx.ellipse(0, -10, 15, 9.5, time * 28, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255, 52, 86, 0.72)';
-        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(255, 44, 78, 0.8)';
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.ellipse(0, -10, 12, 8, -time * 28, 0, Math.PI * 1.5);
+        ctx.ellipse(0, -10, 13, 8.5, -time * 30, 0, Math.PI * 1.55);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, -10, 10, 6.5, time * 32, 0, Math.PI * 1.1);
         ctx.stroke();
         ctx.restore();
       } else {
-        const stride = player.grounded ? Math.sin(player.runCycle * 3.8) : 0.75;
-        // Back leg
-        this.drawJackLeg(ctx, -3 - stride * 8, -14, -4 - stride * 10, -2, '#18a855');
-        // Front leg
-        this.drawJackLeg(ctx, 3 + stride * 8, -14, 5 + stride * 10, -2, '#2df07c');
+        const stride = player.attachedVine
+          ? Math.sin(time * 9) * 0.45
+          : player.isHelicoptering
+            ? Math.sin(time * 18) * 0.55
+            : player.grounded
+              ? Math.sin(player.runCycle * 4.1)
+              : player.vy < 0
+                ? 0.85
+                : -0.45;
+        this.drawJackLeg(ctx, -3 - stride * 7, -14, -5 - stride * 11, -2, '#149e4f');
+        this.drawJackLeg(ctx, 3 + stride * 7, -14, 5 + stride * 11, -2, '#2ef07d');
       }
     } else {
-      // Crouched tucked boots
-      ctx.fillStyle = '#ff2c4e';
-      roundRect(ctx, -12, -8, 13, 8, 3);
+      // Tactical crouched sneakers with crisp dark outline
+      ctx.fillStyle = '#f22748';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.8;
+      roundRect(ctx, -13, -9, 14, 9, 3.5);
       ctx.fill();
-      roundRect(ctx, 1, -8, 14, 8, 3);
+      ctx.stroke();
+      roundRect(ctx, 1, -9, 15, 9, 3.5);
       ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-11, -2.5, 10, 2);
+      ctx.fillRect(3, -2.5, 11, 2);
     }
 
-    // --- TORSO (Neon-green athletic rabbit) ---
-    const torsoY = -30 + crouchOffset + breath;
-    const torsoGrad = ctx.createLinearGradient(-10, torsoY, 10, torsoY + 20);
-    torsoGrad.addColorStop(0, '#5eff9a');
-    torsoGrad.addColorStop(1, '#12b85e');
+    // --- ATHLETIC TORSO (Cel-shaded emerald/neon-green + cream belly + rim highlight) ---
+    const torsoH = 20 - crouchOffset * 0.35;
+    const torsoGrad = ctx.createLinearGradient(-11, torsoY, 11, torsoY + torsoH);
+    torsoGrad.addColorStop(0, '#62ff9e');
+    torsoGrad.addColorStop(0.55, '#22db71');
+    torsoGrad.addColorStop(1, '#0e8f48');
     ctx.fillStyle = torsoGrad;
-    roundRect(ctx, -10, torsoY, 20, 19 - crouchOffset * 0.35, 8);
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2;
+    roundRect(ctx, -10.5, torsoY, 21, torsoH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rim-light edge highlight on back shoulder
+    ctx.strokeStyle = 'rgba(195, 255, 224, 0.62)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-8, torsoY + 3);
+    ctx.lineTo(-8, torsoY + torsoH - 5);
+    ctx.stroke();
+
+    // Sculpted light-cream belly/chest accent
+    ctx.fillStyle = '#e7ffef';
+    roundRect(ctx, 1, torsoY + 2.5, 8.5, Math.max(6, torsoH - 7), 4);
     ctx.fill();
 
-    // Bright chest stripe
-    ctx.fillStyle = '#cfffdf';
-    roundRect(ctx, 1, torsoY + 3, 8, 11 - crouchOffset * 0.25, 4);
+    // Crimson tactical belt + gold buckle
+    ctx.fillStyle = '#e81f42';
+    ctx.fillRect(-10, torsoY + torsoH - 6.5, 20, 4);
+    ctx.fillStyle = '#ffd94a';
+    roundRect(ctx, 2, torsoY + torsoH - 7, 5, 5, 1);
     ctx.fill();
 
-    // Crimson belt / tactical strap
-    ctx.fillStyle = '#eb2649';
-    ctx.fillRect(-10, torsoY + 13 - crouchOffset * 0.3, 20, 3.5);
-
-    // --- EARS (expressive bounce/wind sweep OR rapid overhead Helicopter Ears spin!) ---
-    const headY = -40 + crouchOffset + breath;
+    // --- EARS (Swept back heroic rabbit ears OR rapid overhead Helicopter Ears blur!) ---
+    const headY = -41 + crouchOffset + breath;
     if (player.isHelicoptering) {
-      const spin = player.helicopterSpinPhase;
-      const bladeSpan = Math.cos(spin) * 24;
-      const bladeSpanAlt = Math.sin(spin) * 20;
-      const energyFade = Math.min(1, player.helicopterRemainingRatio * 3.2);
-      const rotorY = headY - 12;
-
-      ctx.save();
-      // Swirling wind downwash arcs below spinning ears
-      ctx.strokeStyle = `rgba(92, 255, 240, ${(0.55 * energyFade).toFixed(2)})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, rotorY + 5, 19, 0.25 + (spin % 1.4), 1.4 + (spin % 1.4));
-      ctx.stroke();
-
-      // Translucent neon-green & white helicopter rotor motion blur disc
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = `rgba(80, 255, 170, ${(0.42 * energyFade).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.ellipse(0, rotorY, 27, 5.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgba(225, 255, 248, ${(0.52 * energyFade).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.ellipse(0, rotorY, 22, 2.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Ear stems connecting head crown to spinning rotor hub
-      ctx.strokeStyle = '#2de67b';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.moveTo(-3, headY - 4);
-      ctx.lineTo(0, rotorY);
-      ctx.moveTo(3, headY - 4);
-      ctx.lineTo(0, rotorY);
-      ctx.stroke();
-
-      // Rapidly spinning opposing ear blades
-      ctx.fillStyle = '#18b55d';
-      ctx.beginPath();
-      ctx.ellipse(bladeSpanAlt * 0.55, rotorY - 0.5, Math.abs(bladeSpanAlt * 0.6) + 5, 3.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#4bff96';
-      ctx.beginPath();
-      ctx.ellipse(-bladeSpan * 0.55, rotorY + 0.5, Math.abs(bladeSpan * 0.65) + 6, 3.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#d4ffe8';
-      ctx.beginPath();
-      ctx.ellipse(bladeSpan * 0.5, rotorY, Math.abs(bladeSpan * 0.45) + 4, 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Rotor hub highlight
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, rotorY, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this.drawHelicopterEars(ctx, player, headY);
     } else {
-      const earTilt = -0.22 - speedRatio * 0.45 + Math.max(-0.25, Math.min(0.25, player.vy * 0.0004));
+      const earTilt =
+        -0.24 - speedRatio * 0.56 + Math.max(-0.24, Math.min(0.24, player.vy * 0.00038));
 
-      // Back ear
+      // Back ear (darker emerald + cream-mint inner + dark outline)
       ctx.save();
-      ctx.translate(-4, headY - 2);
-      ctx.rotate(earTilt - 0.16);
-      ctx.fillStyle = '#18b55d';
+      ctx.translate(-4.5, headY - 2);
+      ctx.rotate(earTilt - 0.18);
+      ctx.fillStyle = '#15a854';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(-2, -11, 4.5, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(-2, -12, 4.8, 14, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#99ffc2';
+      ctx.stroke();
+      ctx.fillStyle = '#9effc8';
       ctx.beginPath();
-      ctx.ellipse(-1.5, -11, 2, 8.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(-1.4, -12, 2.2, 9.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // Front ear
+      // Front ear (bright neon-emerald + rim highlight)
       ctx.save();
       ctx.translate(2, headY - 3);
       ctx.rotate(earTilt + 0.08);
-      ctx.fillStyle = '#40ff8d';
+      ctx.fillStyle = '#42ff8e';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(0, -12, 4.8, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -13, 5.1, 15, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#cbffe0';
+      ctx.stroke();
+      ctx.fillStyle = '#d4ffe6';
       ctx.beginPath();
-      ctx.ellipse(0.5, -12, 2.2, 9.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0.6, -13, 2.4, 10, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // --- HEAD ---
-    ctx.fillStyle = '#38f582';
+    // --- HEAD (Layered shaded emerald + cream muzzle + determined heroic brows!) ---
+    const headGrad = ctx.createRadialGradient(-3, headY, 2, 0, headY + 4, 13);
+    headGrad.addColorStop(0, '#6effa8');
+    headGrad.addColorStop(0.65, '#2be677');
+    headGrad.addColorStop(1, '#129c4e');
+    ctx.fillStyle = headGrad;
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, headY + 4, 11.5, 0, Math.PI * 2);
+    ctx.arc(0, headY + 4, 11.8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Snout / muzzle
-    ctx.fillStyle = '#dffff0';
+    // Sculpted light-cream muzzle & heroic smirk
+    ctx.fillStyle = '#eaffe8';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(9, headY + 7.5, 6.5, 4.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(8.8, headY + 7.6, 7, 5.1, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Pink rabbit nose
-    ctx.fillStyle = '#ff5488';
+    // Classic confident smile line + subtle rabbit tooth
+    ctx.strokeStyle = '#093022';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.arc(14.5, headY + 6, 2.3, 0, Math.PI * 2);
+    ctx.moveTo(6.5, headY + 10.2);
+    ctx.quadraticCurveTo(10.5, headY + 11.4, 13.5, headY + 9.4);
+    ctx.stroke();
+
+    // Pink rabbit nose with highlight
+    ctx.fillStyle = '#ff4f82';
+    ctx.beginPath();
+    ctx.ellipse(15, headY + 6.2, 2.7, 2.1, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffc2d4';
+    ctx.beginPath();
+    ctx.arc(14.5, headY + 5.6, 0.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crimson headband wrap around forehead
-    ctx.fillStyle = '#f5274a';
-    roundRect(ctx, -11.5, headY - 3.5, 22, 5.5, 2.5);
-    ctx.fill();
-    ctx.fillStyle = '#ff8a9b';
-    ctx.fillRect(-9, headY - 2.5, 17, 1.5);
-
-    // Heroic eye
+    // Expressive eye + bold pupil + cyan catchlight + determined brow!
     ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(5.5, headY + 3.5, 4.2, 4.6, -0.1, 0, Math.PI * 2);
+    ctx.ellipse(5.5, headY + 3.2, 4.4, 5.0, -0.08, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#071b2e';
+    ctx.stroke();
+
+    ctx.fillStyle = '#071c2e';
     ctx.beginPath();
-    ctx.arc(7.1, headY + 3.8, 2.4, 0, Math.PI * 2);
+    ctx.arc(7.1, headY + 3.6, 2.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#42ffff';
+    ctx.fillStyle = '#5cf8ff';
     ctx.beginPath();
-    ctx.arc(7.8, headY + 2.8, 0.9, 0, Math.PI * 2);
+    ctx.arc(7.9, headY + 2.4, 1.0, 0, Math.PI * 2);
     ctx.fill();
 
-    // --- ARM, WRIST GUARD & SCI-FI BLASTER ---
+    // Crimson headband wrapped tightly across forehead (with crisp dark outline + knot!)
+    ctx.fillStyle = '#f21f44';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.7;
+    roundRect(ctx, -12, headY - 3.8, 23, 5.8, 2.6);
+    ctx.fill();
+    ctx.stroke();
+    // Bright headband cloth highlight + knot at back
+    ctx.fillStyle = '#ff8b9d';
+    ctx.fillRect(-9.5, headY - 2.6, 17.5, 1.5);
+    ctx.fillStyle = '#d91638';
+    ctx.beginPath();
+    ctx.arc(-11.5, headY - 1, 3.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Determined angled eyebrow cutting heroically over upper eye
+    ctx.strokeStyle = '#07241a';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(1.5, headY - 0.8);
+    ctx.lineTo(10.5, headY + 1.4);
+    ctx.stroke();
+
+    // --- FRONT ARM, RED WRISTBAND & METALLIC BLUE/SILVER LFG-2000 SCI-FI BLASTER ---
     const weaponSpec = WEAPONS[player.weapon];
     const recoil = player.muzzleTimer > 0 ? -3.5 : 0;
 
     ctx.save();
     ctx.translate(4, torsoY + 8);
-    if (player.aimingUp) {
+    if (player.aimingUp && !player.attachedVine) {
       ctx.rotate(-Math.PI / 2);
     }
 
-    // Arm + crimson wrist guard
-    ctx.fillStyle = '#3ef586';
-    roundRect(ctx, -2 + recoil, -3, 11, 6, 3);
+    // Athletic forearm + matching crimson wristband
+    ctx.fillStyle = '#38f282';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.7;
+    roundRect(ctx, -3 + recoil, -3.5, 11, 6.5, 3);
     ctx.fill();
-    ctx.fillStyle = '#f5274a';
-    roundRect(ctx, 5 + recoil, -3.5, 5, 7, 1.8);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f22446';
+    roundRect(ctx, 4.5 + recoil, -4, 5.5, 7.5, 1.8);
+    ctx.fill();
+    ctx.stroke();
+
+    // LFG-2000 Sci-Fi Blaster: metallic steel-blue body + bright silver top rail + cooling fins
+    const gunGrad = ctx.createLinearGradient(8 + recoil, -7, 8 + recoil, 5);
+    gunGrad.addColorStop(0, '#cfe8ff');
+    gunGrad.addColorStop(0.35, '#5992c7');
+    gunGrad.addColorStop(0.75, '#254a73');
+    gunGrad.addColorStop(1, '#142a45');
+    ctx.fillStyle = gunGrad;
+    ctx.strokeStyle = '#091829';
+    ctx.lineWidth = 1.8;
+    roundRect(ctx, 8 + recoil, -6.2, 20, 10.2, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Silver specular upper barrel shroud
+    ctx.fillStyle = '#d9efff';
+    roundRect(ctx, 10 + recoil, -5.2, 15, 2.8, 1.2);
     ctx.fill();
 
-    // Sleek Sci-Fi Blaster
-    ctx.fillStyle = '#243a4d';
-    roundRect(ctx, 8 + recoil, -5.5, 18, 9, 2.5);
-    ctx.fill();
-    ctx.fillStyle = '#7ea8c4';
-    roundRect(ctx, 10 + recoil, -4.5, 13, 3.2, 1.5);
-    ctx.fill();
+    // Handle grip
+    ctx.fillStyle = '#1b314a';
+    ctx.fillRect(10 + recoil, 3.5, 5, 4.5);
 
-    // Active weapon glowing plasma core & barrel tip
+    // Active weapon glowing plasma chamber & barrel emitter tip
     ctx.fillStyle = weaponSpec.color;
-    roundRect(ctx, 12 + recoil, -1, 10, 2.8, 1);
+    roundRect(ctx, 13 + recoil, -1.2, 10, 3.2, 1.2);
     ctx.fill();
-    ctx.fillRect(24 + recoil, -4, 4, 6);
+    ctx.fillStyle = '#c8e4fa';
+    ctx.fillRect(26 + recoil, -4.8, 3.5, 7.2);
+    ctx.fillStyle = weaponSpec.color;
+    ctx.fillRect(28.5 + recoil, -3.6, 2.8, 4.8);
 
     // Crisp muzzle flash flare
     if (player.muzzleTimer > 0) {
@@ -298,11 +400,11 @@ export class SpriteRenderer {
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = weaponSpec.color;
       ctx.beginPath();
-      ctx.arc(30, -1, 8, 0, Math.PI * 2);
+      ctx.arc(33, -1, 9, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(29, -1, 4, 0, Math.PI * 2);
+      ctx.arc(32, -1, 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -310,30 +412,155 @@ export class SpriteRenderer {
     ctx.restore();
     ctx.restore();
 
-    // 3. Energy Shield Aura (if active)
+    // 3. Golden Energy Shield Aura (if active)
     if (player.shieldHits > 0) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const pulse = 0.72 + 0.28 * Math.sin(time * 7);
       const cx = interpX + player.w * 0.5;
       const cy = interpY + player.h * 0.5 - 2;
-      const r = 30 + Math.sin(time * 5) * 1.8;
+      const r = 31 + Math.sin(time * 5) * 1.8;
       const grad = ctx.createRadialGradient(cx, cy, r * 0.45, cx, cy, r);
-      grad.addColorStop(0, 'rgba(30, 240, 255, 0.04)');
-      grad.addColorStop(0.75, `rgba(48, 255, 245, ${(0.28 * pulse).toFixed(2)})`);
-      grad.addColorStop(1, `rgba(140, 255, 255, ${(0.72 * pulse).toFixed(2)})`);
+      grad.addColorStop(0, 'rgba(255, 224, 90, 0.05)');
+      grad.addColorStop(0.75, `rgba(255, 212, 68, ${(0.3 * pulse).toFixed(2)})`);
+      grad.addColorStop(1, `rgba(255, 245, 165, ${(0.76 * pulse).toFixed(2)})`);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = player.shieldHits > 1 ? '#62ffff' : '#ffcf54';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = player.shieldHits > 1 ? '#ffe866' : '#ff9c42';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(cx, cy, r, time * 2, time * 2 + Math.PI * 1.4);
+      ctx.arc(cx, cy, r, time * 2.2, time * 2.2 + Math.PI * 1.45);
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  private drawHeadbandRibbon(
+    ctx: CanvasRenderingContext2D,
+    nodes: Vec2[],
+    deltaX: number,
+    deltaY: number,
+    shadowColor: string,
+    mainColor: string,
+    width: number
+  ): void {
+    if (nodes.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Dark crisp outline for cloth ribbon
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = width + 2.6;
+    ctx.beginPath();
+    ctx.moveTo(nodes[0].x + deltaX, nodes[0].y + deltaY);
+    for (let i = 1; i < nodes.length; i++) {
+      ctx.lineTo(nodes[i].x + deltaX, nodes[i].y + deltaY);
+    }
+    ctx.stroke();
+
+    // Lower shading edge
+    ctx.strokeStyle = shadowColor;
+    ctx.lineWidth = width + 0.6;
+    ctx.stroke();
+
+    // Main vibrant crimson ribbon
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = width - 0.8;
+    ctx.beginPath();
+    ctx.moveTo(nodes[0].x + deltaX, nodes[0].y + deltaY - 0.6);
+    for (let i = 1; i < nodes.length; i++) {
+      ctx.lineTo(nodes[i].x + deltaX, nodes[i].y + deltaY - 0.6);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawHelicopterEars(ctx: CanvasRenderingContext2D, player: Player, headY: number): void {
+    const spin = player.helicopterSpinPhase;
+    const bladeSpan = Math.cos(spin) * 26;
+    const bladeSpanAlt = Math.sin(spin) * 21;
+    const energyFade = Math.min(1, player.helicopterRemainingRatio * 3.2);
+    const rotorY = headY - 13;
+
+    ctx.save();
+    // Swirling wind downwash arcs below spinning ears
+    ctx.strokeStyle = `rgba(92, 255, 240, ${(0.58 * energyFade).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, rotorY + 5, 20, 0.25 + (spin % 1.4), 1.45 + (spin % 1.4));
+    ctx.stroke();
+
+    // Translucent neon-green & white helicopter rotor motion blur disc
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(80, 255, 170, ${(0.45 * energyFade).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, rotorY, 29, 5.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `rgba(225, 255, 248, ${(0.56 * energyFade).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, rotorY, 23, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Ear stems connecting head crown to spinning rotor hub
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-3, headY - 4);
+    ctx.lineTo(0, rotorY);
+    ctx.moveTo(3, headY - 4);
+    ctx.lineTo(0, rotorY);
+    ctx.stroke();
+    ctx.strokeStyle = '#32f282';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Rapidly spinning opposing ear blades with crisp dark outlines
+    ctx.fillStyle = '#15a854';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(
+      bladeSpanAlt * 0.55,
+      rotorY - 0.5,
+      Math.abs(bladeSpanAlt * 0.62) + 5,
+      3.5,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#4bff96';
+    ctx.beginPath();
+    ctx.ellipse(
+      -bladeSpan * 0.55,
+      rotorY + 0.5,
+      Math.abs(bladeSpan * 0.68) + 6,
+      4,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#d4ffe8';
+    ctx.beginPath();
+    ctx.ellipse(bladeSpan * 0.5, rotorY, Math.abs(bladeSpan * 0.45) + 4, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, rotorY, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawJackLeg(
@@ -344,24 +571,60 @@ export class SpriteRenderer {
     fy: number,
     color: string
   ): void {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 5.5;
+    // Outlined athletic leg
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 7.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(hx, hy);
     ctx.lineTo(fx, fy - 3);
     ctx.stroke();
 
-    // Red-white turbo sneaker
-    ctx.fillStyle = '#f5274a';
-    roundRect(ctx, fx - 5, fy - 5, 13, 7, 3);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    // Red & white classic turbo sneaker with crisp outline
+    ctx.fillStyle = '#f22446';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.7;
+    roundRect(ctx, fx - 5.5, fy - 6, 14.5, 7.5, 3.2);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(fx - 4, fy + 0.5, 11, 2);
+    ctx.fillRect(fx - 4.5, fy - 0.5, 12, 2.2);
+    ctx.fillStyle = '#ffe252';
+    ctx.fillRect(fx + 2, fy - 4.2, 4, 1.8);
   }
 
-  drawEnemy(ctx: CanvasRenderingContext2D, enemy: Enemy, time: number): void {
+  drawEnemy(
+    ctx: CanvasRenderingContext2D,
+    enemy: Enemy,
+    time: number,
+    theme: WorldThemeId = WorldThemeId.CRYSTAL_JUNGLE
+  ): void {
     if (!enemy.alive) return;
+
+    // Theme-specific turtle armor palettes!
+    const isCyber = theme === WorldThemeId.NEON_METRO;
+    const isKnight = theme === WorldThemeId.GOTHIC_KEEP;
+    const isCarrot = theme === WorldThemeId.CARROT_KINGDOM;
+
+    const shellColor = isCyber
+      ? '#213654'
+      : isKnight
+        ? '#4c5a69'
+        : isCarrot
+          ? '#1e8a52'
+          : '#1b6d4a';
+    const trimColor = isCyber
+      ? '#42f8ff'
+      : isKnight
+        ? '#ffb84d'
+        : isCarrot
+          ? '#ffaa38'
+          : '#6cf5a6';
+    const visorColor = isCyber ? '#ff38c8' : isKnight ? '#ff9d2e' : '#ff3052';
 
     ctx.save();
     ctx.translate(enemy.centerX, enemy.y + enemy.h);
@@ -371,56 +634,75 @@ export class SpriteRenderer {
     const bob = enemy.kind === EnemyKind.GRUNT ? Math.abs(Math.sin(enemy.animTime * 9)) * 2.5 : 0;
 
     if (enemy.kind === EnemyKind.GRUNT) {
-      // Robotic legs
       const stride = Math.sin(enemy.animTime * 9) * 5;
-      ctx.fillStyle = '#334d5c';
+      ctx.fillStyle = '#2d4452';
+      ctx.strokeStyle = '#081820';
+      ctx.lineWidth = 1.6;
       roundRect(ctx, -12 - stride, -11, 9, 11, 3);
       ctx.fill();
+      ctx.stroke();
       roundRect(ctx, 3 + stride, -11, 9, 11, 3);
       ctx.fill();
+      ctx.stroke();
 
-      // Armored mecha turtle shell
-      ctx.fillStyle = flash ? '#ffffff' : '#1b6d4a';
+      // Armored shell
+      ctx.fillStyle = flash ? '#ffffff' : shellColor;
       ctx.beginPath();
       ctx.ellipse(-3, -21 - bob, 16, 13, 0, Math.PI, Math.PI * 2);
       ctx.lineTo(13, -11 - bob);
       ctx.lineTo(-19, -11 - bob);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
 
-      // Metallic ridge plates on shell
-      ctx.strokeStyle = flash ? '#fff' : '#6cf5a6';
-      ctx.lineWidth = 2;
+      // Shell accent circuit/ridge trim
+      ctx.strokeStyle = flash ? '#fff' : trimColor;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(-3, -20 - bob, 11, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
 
-      // Belly armor plate
-      ctx.fillStyle = flash ? '#ffffff' : '#e0b84b';
+      // Belly plate
+      ctx.fillStyle = flash ? '#ffffff' : isKnight ? '#9ab0c2' : '#e0b84b';
       roundRect(ctx, -14, -14 - bob, 26, 6, 3);
       ctx.fill();
 
-      // Cyber turtle head & glowing red visor
-      ctx.fillStyle = flash ? '#ffffff' : '#40b86b';
+      // Head
+      ctx.fillStyle = flash ? '#ffffff' : isKnight ? '#708496' : '#40b86b';
       ctx.beginPath();
       ctx.arc(13, -22 - bob, 9, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
+
+      // Knight plume crest in World 3 Gothic Keep!
+      if (isKnight && !flash) {
+        ctx.fillStyle = '#e82a4c';
+        ctx.beginPath();
+        ctx.moveTo(10, -31 - bob);
+        ctx.quadraticCurveTo(4, -40 - bob, -2, -33 - bob);
+        ctx.quadraticCurveTo(6, -33 - bob, 13, -30 - bob);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Visor
       ctx.fillStyle = '#182430';
       roundRect(ctx, 11, -26 - bob, 11, 6, 2);
       ctx.fill();
-      ctx.fillStyle = '#ff3052';
+      ctx.fillStyle = visorColor;
       ctx.fillRect(14, -24.5 - bob, 7.5, 3);
     } else if (enemy.kind === EnemyKind.JETPACK) {
-      // Twin chrome jetpack canisters behind shell
       ctx.fillStyle = '#536d80';
+      ctx.strokeStyle = '#081820';
+      ctx.lineWidth = 1.6;
       roundRect(ctx, -20, -30, 10, 20, 4);
       ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = '#92b4c9';
       ctx.fillRect(-18, -28, 3, 14);
 
-      // Glowing jet thruster cone
       const flameH = 9 + Math.sin(time * 40) * 4;
-      ctx.fillStyle = '#ff962e';
+      ctx.fillStyle = isCyber ? '#48f8ff' : '#ff962e';
       ctx.beginPath();
       ctx.moveTo(-19, -10);
       ctx.lineTo(-15, -10 + flameH);
@@ -428,70 +710,64 @@ export class SpriteRenderer {
       ctx.closePath();
       ctx.fill();
 
-      // Sleek aerial purple-steel shell
-      ctx.fillStyle = flash ? '#ffffff' : '#26617d';
+      ctx.fillStyle = flash ? '#ffffff' : isCyber ? '#1b3d63' : isKnight ? '#4a5766' : '#26617d';
       ctx.beginPath();
       ctx.ellipse(-2, -21, 14, 13, -0.15, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#3ef8ff';
+      ctx.strokeStyle = trimColor;
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Head + pilot helmet + telegraph visor glow
-      ctx.fillStyle = flash ? '#ffffff' : '#44cc7a';
+      ctx.fillStyle = flash ? '#ffffff' : isKnight ? '#7b8fa1' : '#44cc7a';
       ctx.beginPath();
       ctx.arc(11, -25, 8.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = enemy.telegraphTimer > 0 ? '#ffea4b' : '#ff325a';
+      ctx.fillStyle = enemy.telegraphTimer > 0 ? '#ffea4b' : visorColor;
       roundRect(ctx, 10, -28, 10, 4.5, 2);
       ctx.fill();
 
-      // Underarm blaster
       ctx.fillStyle = '#1e2f3d';
       roundRect(ctx, 4, -15, 16, 6, 2);
       ctx.fill();
-      ctx.fillStyle = '#ff486c';
+      ctx.fillStyle = visorColor;
       ctx.fillRect(18, -14, 3, 4);
     } else {
-      // TURRET TURTLE (Fortified bunker artillery shell)
-      // Hydraulic anchor legs
+      // TURRET TURTLE
       ctx.fillStyle = '#394f60';
       ctx.fillRect(-20, -7, 40, 7);
-      ctx.fillStyle = '#ff9c38';
+      ctx.fillStyle = trimColor;
       ctx.fillRect(-17, -5, 6, 3);
       ctx.fillRect(11, -5, 6, 3);
 
-      // Heavy armored dome shell
-      ctx.fillStyle = flash ? '#ffffff' : '#314e5e';
+      ctx.fillStyle = flash ? '#ffffff' : isCyber ? '#223859' : isKnight ? '#4d5764' : '#314e5e';
+      ctx.strokeStyle = '#081820';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(0, -10, 20, Math.PI, Math.PI * 2);
       ctx.lineTo(20, -7);
       ctx.lineTo(-20, -7);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
 
-      // Glowing energy ribs
-      ctx.strokeStyle = enemy.telegraphTimer > 0 ? '#fff06b' : '#ff6b38';
+      ctx.strokeStyle = enemy.telegraphTimer > 0 ? '#fff06b' : isCyber ? '#48f8ff' : '#ff6b38';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(0, -11, 14, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
 
-      // Extending plasma cannon barrel
       ctx.fillStyle = '#1d2d3b';
       roundRect(ctx, 4, -27, 22, 9, 2.5);
       ctx.fill();
       ctx.fillStyle = enemy.telegraphTimer > 0 ? '#ffffff' : '#ff9832';
       ctx.fillRect(22, -25.5, 5, 6);
 
-      // Armored turtle eyes peeking above rim
-      ctx.fillStyle = '#ff3858';
+      ctx.fillStyle = visorColor;
       ctx.fillRect(4, -18, 9, 3.5);
     }
 
     ctx.restore();
 
-    // Subtle enemy health bar when damaged
     if (enemy.hp < enemy.maxHp) {
       const bw = 32;
       const bx = enemy.centerX - bw * 0.5;
@@ -511,7 +787,6 @@ export class SpriteRenderer {
     ctx.translate(bird.x, bird.y);
     ctx.scale(bird.facing, 1);
 
-    // Subtle glowing aura
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
@@ -523,7 +798,6 @@ export class SpriteRenderer {
     ctx.fill();
     ctx.restore();
 
-    // Back wing
     ctx.fillStyle = '#1c86db';
     ctx.beginPath();
     ctx.moveTo(-2, -1);
@@ -532,13 +806,14 @@ export class SpriteRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Body
     ctx.fillStyle = '#38c7ff';
+    ctx.strokeStyle = '#072236';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(0, 0, 11, 8, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Tail feathers
     ctx.fillStyle = '#1875c4';
     ctx.beginPath();
     ctx.moveTo(-9, 1);
@@ -547,7 +822,6 @@ export class SpriteRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Front flapping wing
     ctx.fillStyle = '#78ebff';
     ctx.beginPath();
     ctx.moveTo(0, -1);
@@ -556,7 +830,6 @@ export class SpriteRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Beak & visor eye
     ctx.fillStyle = '#ffcb38';
     ctx.beginPath();
     ctx.moveTo(9, -2);
@@ -577,154 +850,64 @@ export class SpriteRenderer {
     ctx.restore();
   }
 
+  /**
+   * Iconic floating glowing pickups inspired by classic Jazz Jackrabbit (ZERO text labels!).
+   */
   drawPickup(ctx: CanvasRenderingContext2D, pickup: Pickup, time: number): void {
     if (pickup.collected) return;
     ctx.save();
     ctx.translate(pickup.x, pickup.y);
 
     switch (pickup.kind) {
-      case PickupKind.GEM: {
-        const glint = 0.75 + 0.25 * Math.sin(time * 6 + pickup.bobPhase);
-        ctx.fillStyle = '#1de9f5';
-        ctx.beginPath();
-        ctx.moveTo(0, -13);
-        ctx.lineTo(10, -2);
-        ctx.lineTo(0, 13);
-        ctx.lineTo(-10, -2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = `rgba(220, 255, 255, ${glint.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.moveTo(0, -13);
-        ctx.lineTo(4, -2);
-        ctx.lineTo(0, 10);
-        ctx.lineTo(-4, -2);
-        ctx.closePath();
-        ctx.fill();
+      case PickupKind.GEM:
+        this.drawGemIcon(ctx, pickup.gemColor, 1.0, time + pickup.bobPhase);
         break;
-      }
 
       case PickupKind.COIN: {
         const spinW = Math.max(0.28, Math.abs(Math.cos(time * 4.8 + pickup.bobPhase)));
         ctx.scale(spinW, 1);
         ctx.fillStyle = '#ffcf2e';
+        ctx.strokeStyle = '#663c05';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(0, 0, 10, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
         ctx.strokeStyle = '#fff5a6';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = '#d98a12';
-        ctx.fillRect(-2, -5, 4, 10);
+        ctx.fillRect(-1.8, -4.5, 3.6, 9);
         break;
       }
 
       case PickupKind.CARROT:
-      case PickupKind.GOLDEN_CARROT: {
-        const golden = pickup.kind === PickupKind.GOLDEN_CARROT;
-        if (golden) {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          const halo = ctx.createRadialGradient(0, 0, 3, 0, 0, 26);
-          halo.addColorStop(0, 'rgba(255, 232, 92, 0.7)');
-          halo.addColorStop(1, 'rgba(255, 190, 40, 0)');
-          ctx.fillStyle = halo;
-          ctx.beginPath();
-          ctx.arc(0, 0, 26, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-        ctx.rotate(-0.35);
-        // Leafy crown
-        ctx.fillStyle = golden ? '#6affb8' : '#28e674';
-        ctx.beginPath();
-        ctx.ellipse(-4, -12, 3, 6, -0.4, 0, Math.PI * 2);
-        ctx.ellipse(0, -13, 3, 7, 0, 0, Math.PI * 2);
-        ctx.ellipse(4, -12, 3, 6, 0.4, 0, Math.PI * 2);
-        ctx.fill();
-        // Carrot body
-        ctx.fillStyle = golden ? '#ffe44d' : '#ff7b24';
-        ctx.beginPath();
-        ctx.moveTo(-7, -8);
-        ctx.lineTo(7, -8);
-        ctx.lineTo(0, 14);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = golden ? '#fffad1' : '#ffb866';
-        ctx.beginPath();
-        ctx.moveTo(-4, -6);
-        ctx.lineTo(0, -6);
-        ctx.lineTo(-1, 8);
-        ctx.closePath();
-        ctx.fill();
+        this.drawCarrotIcon(ctx, false, 1.05, time);
         break;
-      }
+
+      case PickupKind.GOLDEN_CARROT:
+        this.drawCarrotIcon(ctx, true, 1.15, time);
+        break;
 
       case PickupKind.AMMO_BOUNCER:
+        this.drawBouncerIcon(ctx, 1.15, time + pickup.bobPhase);
+        break;
+
       case PickupKind.AMMO_TOASTER:
-      case PickupKind.AMMO_RF: {
-        const col =
-          pickup.kind === PickupKind.AMMO_BOUNCER
-            ? '#ccff3d'
-            : pickup.kind === PickupKind.AMMO_TOASTER
-              ? '#ff7b29'
-              : '#ff3b6b';
-        const label =
-          pickup.kind === PickupKind.AMMO_BOUNCER
-            ? 'B'
-            : pickup.kind === PickupKind.AMMO_TOASTER
-              ? 'T'
-              : 'RF';
-
-        ctx.fillStyle = '#142a38';
-        roundRect(ctx, -13, -12, 26, 24, 5);
-        ctx.fill();
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-
-        ctx.fillStyle = col;
-        ctx.font = '900 12px "Chakra Petch", system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, 0, 1);
+        this.drawToasterIcon(ctx, 1.12, time + pickup.bobPhase);
         break;
-      }
 
-      case PickupKind.SHIELD: {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 22);
-        g.addColorStop(0, 'rgba(120, 255, 255, 0.9)');
-        g.addColorStop(0.6, 'rgba(30, 220, 240, 0.35)');
-        g.addColorStop(1, 'rgba(30, 220, 240, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(0, 0, 22, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        ctx.strokeStyle = '#62ffff';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3 + time * 1.4;
-          const hx = Math.cos(a) * 14;
-          const hy = Math.sin(a) * 14;
-          if (i === 0) ctx.moveTo(hx, hy);
-          else ctx.lineTo(hx, hy);
-        }
-        ctx.closePath();
-        ctx.stroke();
-        ctx.fillStyle = '#d9ffff';
-        ctx.beginPath();
-        ctx.arc(0, 0, 5, 0, Math.PI * 2);
-        ctx.fill();
+      case PickupKind.AMMO_RF:
+        this.drawRfMissileIcon(ctx, 1.15, time + pickup.bobPhase);
         break;
-      }
+
+      case PickupKind.SHIELD:
+        this.drawGoldenShieldIcon(ctx, 1.12, time + pickup.bobPhase);
+        break;
 
       case PickupKind.BIRD_CAGE: {
-        // Hovering cyan bird inside glowing energy cage
         ctx.fillStyle = '#38c7ff';
         ctx.beginPath();
         ctx.ellipse(0, 1, 9, 6.5, 0, 0, Math.PI * 2);
@@ -737,7 +920,6 @@ export class SpriteRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // Neon cage bars
         ctx.strokeStyle = '#73f0ff';
         ctx.lineWidth = 2;
         roundRect(ctx, -15, -16, 30, 32, 10);
@@ -755,18 +937,538 @@ export class SpriteRenderer {
     ctx.restore();
   }
 
-  drawProp(ctx: CanvasRenderingContext2D, prop: InteractiveProp, time: number): void {
+  /**
+   * Classic Jazz-style Wooden/Sci-Fi Breakable Ammo & Supply Crates with NO TEXT — crisp vector icons only!
+   */
+  drawDestructible(ctx: CanvasRenderingContext2D, d: Destructible, time: number): void {
+    if (d.broken) return;
+    const shakeX = d.shakeTimer > 0 ? Math.sin(time * 75) * 3 : 0;
+    const flash = d.hitFlashTimer > 0;
+    const hw = d.w * 0.5;
+    const hh = d.h * 0.5;
+
+    ctx.save();
+    ctx.translate(d.centerX + shakeX, d.centerY);
+
+    if (d.kind === DestructibleKind.CRATE) {
+      // Classic beveled wooden crate with metallic corner straps
+      const woodGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      woodGrad.addColorStop(0, flash ? '#ffffff' : '#d98e40');
+      woodGrad.addColorStop(0.5, flash ? '#ffffff' : '#aa6124');
+      woodGrad.addColorStop(1, flash ? '#ffffff' : '#693412');
+      ctx.fillStyle = woodGrad;
+      ctx.strokeStyle = '#241106';
+      ctx.lineWidth = 2;
+      roundRect(ctx, -hw, -hh, d.w, d.h, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Horizontal wood plank grooves
+      if (!flash) {
+        ctx.strokeStyle = 'rgba(56, 24, 6, 0.5)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 4, -hh + 13);
+        ctx.lineTo(hw - 4, -hh + 13);
+        ctx.moveTo(-hw + 4, hh - 13);
+        ctx.lineTo(hw - 4, hh - 13);
+        ctx.stroke();
+      }
+
+      // Metallic rim & corner bolts
+      const accent = getRewardAccentColor(d.reward);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.2;
+      roundRect(ctx, -hw + 2.5, -hh + 2.5, d.w - 5, d.h - 5, 4);
+      ctx.stroke();
+
+      // Dark recessed center badge hosting the iconic visual emblem
+      ctx.fillStyle = 'rgba(8, 22, 30, 0.78)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+      ctx.fill();
+      this.drawRewardIcon(ctx, d.reward, 0.68, time + d.id);
+    } else {
+      // Sci-Fi Supply Crate / Crystal Pod with glowing emblem (zero text!)
+      const accent = getRewardAccentColor(d.reward);
+      const pulse = 0.7 + 0.3 * Math.sin(time * 5 + d.id);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 30);
+      glow.addColorStop(0, `${accent}55`);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      bodyGrad.addColorStop(0, flash ? '#ffffff' : '#355f78');
+      bodyGrad.addColorStop(0.55, flash ? '#ffffff' : '#1b384a');
+      bodyGrad.addColorStop(1, flash ? '#ffffff' : '#0f2230');
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#07131c';
+      ctx.lineWidth = 2;
+      roundRect(ctx, -hw, -hh, d.w, d.h, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing color-coded trim frame
+      ctx.strokeStyle = flash ? '#ffffff' : accent;
+      ctx.lineWidth = 2.2;
+      roundRect(ctx, -hw + 2.5, -hh + 2.5, d.w - 5, d.h - 5, 5);
+      ctx.stroke();
+
+      // Inner dark display bay with crisp visual weapon/item icon
+      ctx.fillStyle = '#061a24';
+      roundRect(ctx, -hw + 6, -hh + 6, d.w - 12, d.h - 12, 4);
+      ctx.fill();
+      this.drawRewardIcon(ctx, d.reward, 0.72, time + d.id);
+    }
+
+    // Crack lines after taking 1st hit
+    if (d.hp < d.maxHp) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-11, -11);
+      ctx.lineTo(-1, -1);
+      ctx.lineTo(-5, 7);
+      ctx.lineTo(10, 12);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawRewardIcon(
+    ctx: CanvasRenderingContext2D,
+    reward: PickupKind,
+    scale: number,
+    time: number
+  ): void {
+    switch (reward) {
+      case PickupKind.AMMO_BOUNCER:
+        this.drawBouncerIcon(ctx, scale, time);
+        break;
+      case PickupKind.AMMO_TOASTER:
+        this.drawToasterIcon(ctx, scale, time);
+        break;
+      case PickupKind.AMMO_RF:
+        this.drawRfMissileIcon(ctx, scale, time);
+        break;
+      case PickupKind.CARROT:
+        this.drawCarrotIcon(ctx, false, scale, time);
+        break;
+      case PickupKind.GOLDEN_CARROT:
+        this.drawCarrotIcon(ctx, true, scale, time);
+        break;
+      case PickupKind.SHIELD:
+        this.drawGoldenShieldIcon(ctx, scale, time);
+        break;
+      case PickupKind.GEM:
+        this.drawGemIcon(ctx, GemColor.RED, scale, time);
+        break;
+      default:
+        this.drawGemIcon(ctx, GemColor.BLUE, scale, time);
+        break;
+    }
+  }
+
+  /** Glowing electric-blue bouncing plasma orb with spinning rings */
+  private drawBouncerIcon(ctx: CanvasRenderingContext2D, scale: number, time: number): void {
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 19);
+    g.addColorStop(0, 'rgba(180, 240, 255, 0.92)');
+    g.addColorStop(0.5, 'rgba(38, 168, 255, 0.55)');
+    g.addColorStop(1, 'rgba(20, 100, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Dual tilted orbital rings
+    ctx.strokeStyle = '#7ce4ff';
+    ctx.lineWidth = 1.8;
+    ctx.save();
+    ctx.rotate(time * 2.4);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 5.2, 0.45, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14, 5.2, -0.45, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Electric-blue energy core
+    const orb = ctx.createRadialGradient(-2, -2, 1, 0, 0, 8.5);
+    orb.addColorStop(0, '#ffffff');
+    orb.addColorStop(0.45, '#3dc4ff');
+    orb.addColorStop(1, '#0c52d6');
+    ctx.fillStyle = orb;
+    ctx.strokeStyle = '#072252';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Red/orange pressurized flame canister with fire emblem */
+  private drawToasterIcon(ctx: CanvasRenderingContext2D, scale: number, time: number): void {
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 18);
+    glow.addColorStop(0, 'rgba(255, 138, 42, 0.65)');
+    glow.addColorStop(1, 'rgba(255, 60, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Silver nozzle valve cap
+    ctx.fillStyle = '#c4d9e8';
+    ctx.strokeStyle = '#240b06';
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, -4, -14.5, 8, 4, 1.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pressurized crimson/orange fuel canister body
+    const body = ctx.createLinearGradient(-9, -10, 9, 12);
+    body.addColorStop(0, '#ff6a2e');
+    body.addColorStop(0.55, '#e82e24');
+    body.addColorStop(1, '#8c1414');
+    ctx.fillStyle = body;
+    roundRect(ctx, -8.5, -10.5, 17, 23, 4.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Blazing animated flame emblem on canister
+    const flicker = Math.sin(time * 14) * 0.8;
+    ctx.fillStyle = '#ffe552';
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5 + flicker);
+    ctx.quadraticCurveTo(6, -1, 4.5, 5.5);
+    ctx.quadraticCurveTo(0, 9, -4.5, 5.5);
+    ctx.quadraticCurveTo(-6, -1, 0, -6.5 + flicker);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(0, 3.2, 2.2, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Twin red-and-white winged mini-rockets */
+  private drawRfMissileIcon(ctx: CanvasRenderingContext2D, scale: number, time: number): void {
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 19);
+    glow.addColorStop(0, 'rgba(255, 72, 108, 0.58)');
+    glow.addColorStop(1, 'rgba(255, 40, 72, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const drawMiniRocket = (ox: number, oy: number, rot: number) => {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(rot);
+
+      // Flame puff
+      ctx.fillStyle = '#ffcb38';
+      ctx.beginPath();
+      ctx.moveTo(-2.5, 8);
+      ctx.lineTo(0, 13 + Math.sin(time * 22) * 1.5);
+      ctx.lineTo(2.5, 8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Side fins
+      ctx.fillStyle = '#ff2b4e';
+      ctx.beginPath();
+      ctx.moveTo(-3.5, 2);
+      ctx.lineTo(-7.5, 8);
+      ctx.lineTo(-3.5, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(3.5, 2);
+      ctx.lineTo(7.5, 8);
+      ctx.lineTo(3.5, 7);
+      ctx.closePath();
+      ctx.fill();
+
+      // White fuselage
+      ctx.fillStyle = '#f5f9fc';
+      ctx.strokeStyle = '#290d16';
+      ctx.lineWidth = 1.3;
+      roundRect(ctx, -3.5, -5, 7, 13, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Red warhead nose cone
+      ctx.fillStyle = '#ff284c';
+      ctx.beginPath();
+      ctx.moveTo(-3.5, -4);
+      ctx.lineTo(0, -11.5);
+      ctx.lineTo(3.5, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    };
+
+    drawMiniRocket(-5.5, 1.5, -0.35);
+    drawMiniRocket(5.5, -1.5, 0.35);
+    ctx.restore();
+  }
+
+  /** Multi-faceted sparkling Red, Green, or Blue Gem */
+  private drawGemIcon(
+    ctx: CanvasRenderingContext2D,
+    gemColor: GemColor,
+    scale: number,
+    time: number
+  ): void {
+    const palette =
+      gemColor === GemColor.RED
+        ? { outer: '#e81c4b', mid: '#ff527a', spec: '#ffd6e2', glow: 'rgba(255, 58, 108, 0.55)' }
+        : gemColor === GemColor.GREEN
+          ? { outer: '#0fc768', mid: '#48ff9b', spec: '#d6ffe9', glow: 'rgba(62, 255, 152, 0.55)' }
+          : { outer: '#1484eb', mid: '#45d4ff', spec: '#d9f8ff', glow: 'rgba(56, 214, 255, 0.55)' };
+
+    const glint = 0.72 + 0.28 * Math.sin(time * 6);
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 17);
+    g.addColorStop(0, palette.glow);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Octagonal diamond cut silhouette
+    ctx.fillStyle = palette.outer;
+    ctx.strokeStyle = '#071b24';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(10, -4);
+    ctx.lineTo(8, 5);
+    ctx.lineTo(0, 13);
+    ctx.lineTo(-8, 5);
+    ctx.lineTo(-10, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bright crown facet
+    ctx.fillStyle = palette.mid;
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(6, -3);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(-6, -3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Specular sparkle glint
+    ctx.fillStyle = palette.spec;
+    ctx.globalAlpha = glint;
+    ctx.beginPath();
+    ctx.moveTo(-4, -5);
+    ctx.lineTo(0, -9);
+    ctx.lineTo(2, -3);
+    ctx.lineTo(-2, -1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  /** Crisp shaded orange (or radiant Golden) Carrot with leafy green sprout top */
+  private drawCarrotIcon(
+    ctx: CanvasRenderingContext2D,
+    golden: boolean,
+    scale: number,
+    time: number
+  ): void {
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    if (golden) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const halo = ctx.createRadialGradient(0, 0, 3, 0, 0, 24);
+      halo.addColorStop(0, 'rgba(255, 232, 92, 0.78)');
+      halo.addColorStop(1, 'rgba(255, 190, 40, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.rotate(-0.34);
+    // Lush leafy green tops with dark outline
+    ctx.fillStyle = golden ? '#62ffad' : '#24db6f';
+    ctx.strokeStyle = '#07301a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(-4.5, -12, 3.2, 6.2, -0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(4.5, -12, 3.2, 6.2, 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, -13.5, 3.4, 7.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Shaded carrot body
+    const bodyGrad = ctx.createLinearGradient(-7, -8, 7, 14);
+    if (golden) {
+      bodyGrad.addColorStop(0, '#fff7a8');
+      bodyGrad.addColorStop(0.5, '#ffd838');
+      bodyGrad.addColorStop(1, '#d68914');
+    } else {
+      bodyGrad.addColorStop(0, '#ffb454');
+      bodyGrad.addColorStop(0.5, '#ff771c');
+      bodyGrad.addColorStop(1, '#c4420a');
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#401704';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-7.2, -8);
+    ctx.quadraticCurveTo(0, -10.5, 7.2, -8);
+    ctx.lineTo(1.2, 13.5);
+    ctx.quadraticCurveTo(0, 15.5, -1.2, 13.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Carrot surface ridges & highlight
+    ctx.strokeStyle = golden ? 'rgba(255, 255, 225, 0.7)' : 'rgba(255, 220, 175, 0.65)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-3.5, -4);
+    ctx.lineTo(1.5, -4);
+    ctx.moveTo(-2.5, 1.5);
+    ctx.lineTo(2, 1.5);
+    ctx.moveTo(-1.5, 7);
+    ctx.lineTo(1, 7);
+    ctx.stroke();
+
+    if (golden) {
+      const s = 0.7 + 0.3 * Math.sin(time * 8);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-2, -5, 2 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /** Floating glowing Golden Energy Shield Orb */
+  private drawGoldenShieldIcon(ctx: CanvasRenderingContext2D, scale: number, time: number): void {
+    ctx.save();
+    ctx.scale(scale, scale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 22);
+    g.addColorStop(0, 'rgba(255, 248, 175, 0.95)');
+    g.addColorStop(0.55, 'rgba(255, 198, 48, 0.45)');
+    g.addColorStop(1, 'rgba(255, 165, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Rotating golden hexagonal barrier
+    ctx.strokeStyle = '#ffe566';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + time * 1.5;
+      const hx = Math.cos(a) * 13;
+      const hy = Math.sin(a) * 13;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Inner golden crest shield
+    ctx.fillStyle = '#ffcf38';
+    ctx.strokeStyle = '#663c05';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(7, -5);
+    ctx.lineTo(6, 2);
+    ctx.lineTo(0, 9);
+    ctx.lineTo(-6, 2);
+    ctx.lineTo(-7, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff9c4';
+    ctx.beginPath();
+    ctx.arc(-1.5, -2.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawProp(
+    ctx: CanvasRenderingContext2D,
+    prop: InteractiveProp,
+    time: number,
+    theme: WorldThemeId = WorldThemeId.CRYSTAL_JUNGLE
+  ): void {
     ctx.save();
     switch (prop.kind) {
       case PropKind.SPRING_UP: {
         const stretch = prop.bounceAnim * 16;
         const cx = prop.centerX;
         const bottom = prop.y + prop.h;
-        // Metal base
         ctx.fillStyle = '#385060';
         roundRect(ctx, prop.x + 4, bottom - 7, prop.w - 8, 7, 2);
         ctx.fill();
-        // Zig-zag coil
         ctx.strokeStyle = '#b9d9eb';
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -779,7 +1481,6 @@ export class SpriteRenderer {
           else ctx.lineTo(px, py);
         }
         ctx.stroke();
-        // Vibrant bounce bumper pad
         ctx.fillStyle = '#ff365e';
         roundRect(ctx, prop.x, topY - 7, prop.w, 10, 4);
         ctx.fill();
@@ -794,11 +1495,9 @@ export class SpriteRenderer {
         const stretch = prop.bounceAnim * 14;
         ctx.translate(prop.centerX, prop.y + prop.h - 4);
         ctx.rotate(dir * 0.52);
-        // Base
         ctx.fillStyle = '#2d4657';
         roundRect(ctx, -18, -6, 36, 7, 2);
         ctx.fill();
-        // Glowing launcher pad
         ctx.fillStyle = '#ffd638';
         roundRect(ctx, -20, -18 - stretch, 40, 10, 4);
         ctx.fill();
@@ -813,11 +1512,11 @@ export class SpriteRenderer {
         ctx.fillStyle = '#112c3b';
         roundRect(ctx, prop.x, prop.y + 5, prop.w, prop.h - 5, 4);
         ctx.fill();
-        // Animated scrolling neon chevrons
         const phase = (time * 9) % 1;
         for (let i = 0; i < 4; i++) {
           const t = (i / 4 + phase) % 1;
-          const cx = dir > 0 ? prop.x + 8 + t * (prop.w - 16) : prop.x + prop.w - 8 - t * (prop.w - 16);
+          const cx =
+            dir > 0 ? prop.x + 8 + t * (prop.w - 16) : prop.x + prop.w - 8 - t * (prop.w - 16);
           ctx.strokeStyle = i % 2 === 0 ? '#38f8ff' : '#42ff9a';
           ctx.lineWidth = 3;
           ctx.beginPath();
@@ -829,17 +1528,246 @@ export class SpriteRenderer {
         break;
       }
 
+      case PropKind.VINE: {
+        const isChain = theme === WorldThemeId.GOTHIC_KEEP;
+        const segs = 10;
+        const pts: Vec2[] = [];
+        for (let i = 0; i <= segs; i++) {
+          pts.push(prop.getVinePoint(i / segs));
+        }
+
+        // Top wooden/iron anchor bracket
+        ctx.fillStyle = isChain ? '#5a6a78' : '#7a4522';
+        ctx.beginPath();
+        ctx.arc(prop.anchorX, prop.anchorY, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (isChain) {
+          // Gothic iron hanging chain
+          ctx.strokeStyle = '#9db2c4';
+          ctx.lineWidth = 4.5;
+          ctx.setLineDash([7, 4]);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Lush grabbable jungle vine with dark outline & bright emerald leaves
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = '#073620';
+          ctx.lineWidth = 8.5;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#2de67d';
+          ctx.lineWidth = 4.8;
+          ctx.stroke();
+
+          for (let i = 2; i < pts.length - 1; i += 2) {
+            const p = pts[i];
+            const side = i % 4 === 0 ? 1 : -1;
+            ctx.fillStyle = '#52ff9b';
+            ctx.beginPath();
+            ctx.ellipse(p.x + side * 8, p.y, 7.5, 3.6, side * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Glowing interactive grab knot at tip so players instantly recognize grabbable vines!
+        const tip = pts[pts.length - 1];
+        ctx.fillStyle = isChain ? '#ffba42' : '#78fff0';
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case PropKind.MAGIC_HAT: {
+        // Iconic Jazz Jackrabbit Purple & Gold Magic Top Hat with sparkling aura!
+        const bob = Math.sin(time * 3.8 + prop.x * 0.02) * 4.5;
+        const cx = prop.centerX;
+        const cy = prop.centerY + bob;
+        const bounceScale = 1 + prop.bounceAnim * 0.25;
+
+        ctx.translate(cx, cy);
+        ctx.scale(bounceScale, 1 / bounceScale);
+
+        // Magical violet/gold ambient glow
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const aura = ctx.createRadialGradient(0, 0, 4, 0, 0, 36);
+        aura.addColorStop(0, 'rgba(218, 108, 255, 0.55)');
+        aura.addColorStop(0.6, 'rgba(255, 224, 88, 0.22)');
+        aura.addColorStop(1, 'rgba(130, 40, 220, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Wide curved top-hat brim
+        ctx.fillStyle = '#541b8c';
+        ctx.strokeStyle = '#1a0630';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 12, 23, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tall tapered purple velvet crown
+        const crownGrad = ctx.createLinearGradient(-14, -18, 14, 12);
+        crownGrad.addColorStop(0, '#9e47f5');
+        crownGrad.addColorStop(0.55, '#6820b0');
+        crownGrad.addColorStop(1, '#3b0e6b');
+        ctx.fillStyle = crownGrad;
+        ctx.beginPath();
+        ctx.moveTo(-16, -15);
+        ctx.lineTo(16, -15);
+        ctx.lineTo(13, 12);
+        ctx.lineTo(-13, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Golden silk hatband + gleaming star buckle
+        ctx.fillStyle = '#ffd638';
+        ctx.fillRect(-13.5, 4, 27, 6);
+        ctx.fillStyle = '#fff5ad';
+        ctx.beginPath();
+        ctx.arc(0, 7, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Orbiting magic star sparkles around hat
+        for (let s = 0; s < 3; s++) {
+          const ang = time * 2.6 + (s * Math.PI * 2) / 3;
+          const sx = Math.cos(ang) * 24;
+          const sy = Math.sin(ang) * 14 - 4;
+          ctx.fillStyle = s % 2 === 0 ? '#ffe966' : '#f2a8ff';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+
+      case PropKind.SPEED_TUBE: {
+        // World 2 Neon Metro Transparent Electric Glass Transport Tube!
+        const pts = prop.tubePoints;
+        if (pts.length >= 2) {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          // Outer neon cyan glow
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.strokeStyle = 'rgba(48, 224, 255, 0.22)';
+          ctx.lineWidth = 44;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+          ctx.restore();
+
+          // Transparent glass tube casing
+          ctx.strokeStyle = 'rgba(14, 52, 74, 0.56)';
+          ctx.lineWidth = 34;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+
+          // Crisp glass wall rims
+          ctx.strokeStyle = 'rgba(130, 248, 255, 0.72)';
+          ctx.lineWidth = 36;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(8, 28, 46, 0.72)';
+          ctx.lineWidth = 30;
+          ctx.stroke();
+
+          // Animated rushing energy pulses along the inside of the glass tube!
+          const pulseCount = Math.max(3, Math.floor(prop.tubeTotalLength / 130));
+          for (let i = 0; i < pulseCount; i++) {
+            const dist = ((time * 320 + (i * prop.tubeTotalLength) / pulseCount) % prop.tubeTotalLength);
+            const s = prop.sampleTubeAt(dist);
+            ctx.fillStyle = 'rgba(110, 255, 255, 0.78)';
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Entry & Exit Chrome Portal Rings
+          const drawRing = (pt: Vec2, color: string) => {
+            ctx.fillStyle = '#2d4d66';
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 20, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          };
+          drawRing(pts[0], '#42ff9a');
+          drawRing(pts[pts.length - 1], '#ffd638');
+        }
+        break;
+      }
+
+      case PropKind.BOUNCY_MUSHROOM: {
+        // World 4 Carrot Kingdom Giant Organic Bouncy Mushroom!
+        const wobble = Math.sin(prop.bounceAnim * Math.PI * 3) * prop.bounceAnim * 0.22;
+        const cx = prop.centerX;
+        const bottom = prop.y + prop.h;
+
+        ctx.translate(cx, bottom);
+        ctx.scale(1 + wobble, 1 - wobble);
+
+        // Cream mushroom stalk
+        ctx.fillStyle = '#f5e2c4';
+        ctx.strokeStyle = '#472814';
+        ctx.lineWidth = 2;
+        roundRect(ctx, -11, -24, 22, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Underside golden gills
+        ctx.fillStyle = '#ffcb6b';
+        ctx.beginPath();
+        ctx.ellipse(0, -18, 28, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Giant domed coral-orange spotted mushroom cap!
+        const capGrad = ctx.createLinearGradient(0, -40, 0, -16);
+        capGrad.addColorStop(0, '#ff8f38');
+        capGrad.addColorStop(0.6, '#ff4838');
+        capGrad.addColorStop(1, '#bd2222');
+        ctx.fillStyle = capGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, -18, 32, 20, 0, Math.PI, Math.PI * 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Iconic cream mushroom spots
+        ctx.fillStyle = '#fff5d6';
+        ctx.beginPath();
+        ctx.ellipse(-14, -27, 5.5, 4, -0.3, 0, Math.PI * 2);
+        ctx.ellipse(3, -32, 6, 4.2, 0.1, 0, Math.PI * 2);
+        ctx.ellipse(17, -25, 4.8, 3.6, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
       case PropKind.CHECKPOINT: {
         const cx = prop.centerX;
         const bottom = prop.y + prop.h;
-        // Post
         ctx.fillStyle = '#536f82';
         ctx.fillRect(cx - 3.5, prop.y + 24, 7, prop.h - 24);
         ctx.fillStyle = '#243a47';
         roundRect(ctx, cx - 12, bottom - 7, 24, 7, 3);
         ctx.fill();
 
-        // Spinning disc sign
         const spinScale = Math.max(0.18, Math.abs(Math.cos(prop.spinAngle)));
         ctx.translate(cx, prop.y + 20);
         ctx.scale(spinScale, 1);
@@ -862,8 +1790,6 @@ export class SpriteRenderer {
       case PropKind.GOAL_SIGN: {
         const cx = prop.centerX;
         const bottom = prop.y + prop.h;
-
-        // Radiant celebration beacon behind Goal Sign
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const pulse = 0.72 + 0.28 * Math.sin(time * 5);
@@ -877,14 +1803,12 @@ export class SpriteRenderer {
         ctx.fill();
         ctx.restore();
 
-        // Chrome striped pillar
         ctx.fillStyle = '#92b4c9';
         ctx.fillRect(cx - 4.5, prop.y + 26, 9, prop.h - 26);
         ctx.fillStyle = '#273c4a';
         roundRect(ctx, cx - 18, bottom - 9, 36, 9, 4);
         ctx.fill();
 
-        // Spinning Neon Goal Signboard
         const spinScale = Math.max(0.2, Math.abs(Math.cos(prop.spinAngle)));
         ctx.translate(cx, prop.y + 20);
         ctx.scale(spinScale, 1);
@@ -895,7 +1819,6 @@ export class SpriteRenderer {
         ctx.lineWidth = 3;
         ctx.stroke();
 
-        // Inner emblem
         ctx.fillStyle = '#07242c';
         roundRect(ctx, -20, -14, 40, 28, 6);
         ctx.fill();
@@ -931,18 +1854,18 @@ export class SpriteRenderer {
 
       case ProjectileKind.BOUNCER: {
         ctx.globalCompositeOperation = 'lighter';
-        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, p.radius + 7);
+        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, p.radius + 8);
         g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.45, '#ccff3d');
-        g.addColorStop(1, 'rgba(180, 255, 40, 0)');
+        g.addColorStop(0.45, '#3dc4ff');
+        g.addColorStop(1, 'rgba(38, 160, 255, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius + 7, 0, Math.PI * 2);
+        ctx.arc(0, 0, p.radius + 8, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#e6ff8a';
+        ctx.strokeStyle = '#9ceeff';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, p.radius + 3, p.radius * 0.5, p.age * 16, 0, Math.PI * 2);
         ctx.stroke();
         break;
       }
@@ -963,7 +1886,6 @@ export class SpriteRenderer {
 
       case ProjectileKind.RF_MISSILE: {
         ctx.rotate(angle);
-        // Thruster flame
         ctx.fillStyle = '#ffbb38';
         ctx.beginPath();
         ctx.moveTo(-10, -4);
@@ -971,11 +1893,9 @@ export class SpriteRenderer {
         ctx.lineTo(-10, 4);
         ctx.closePath();
         ctx.fill();
-        // Missile fuselage
-        ctx.fillStyle = '#e8f1f5';
+        ctx.fillStyle = '#f2f7fa';
         roundRect(ctx, -10, -4.5, 18, 9, 3);
         ctx.fill();
-        // Crimson warhead tip & fins
         ctx.fillStyle = '#ff2c58';
         ctx.beginPath();
         ctx.moveTo(6, -4.5);
@@ -1004,136 +1924,23 @@ export class SpriteRenderer {
 
     ctx.restore();
   }
-
-  drawDestructible(ctx: CanvasRenderingContext2D, d: Destructible, time: number): void {
-    if (d.broken) return;
-    const shakeX = d.shakeTimer > 0 ? Math.sin(time * 75) * 3 : 0;
-    const flash = d.hitFlashTimer > 0;
-
-    ctx.save();
-    ctx.translate(d.centerX + shakeX, d.centerY);
-
-    if (d.kind === DestructibleKind.CRATE) {
-      const hw = d.w * 0.5;
-      const hh = d.h * 0.5;
-
-      // Reinforced wooden crate body
-      const woodGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-      woodGrad.addColorStop(0, flash ? '#ffffff' : '#d68a3e');
-      woodGrad.addColorStop(0.5, flash ? '#ffffff' : '#a85f24');
-      woodGrad.addColorStop(1, flash ? '#ffffff' : '#6e3714');
-      ctx.fillStyle = woodGrad;
-      roundRect(ctx, -hw, -hh, d.w, d.h, 5);
-      ctx.fill();
-
-      // Diagonal wooden brace
-      ctx.strokeStyle = flash ? '#ffffff' : '#e6aa5c';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(-hw + 5, hh - 5);
-      ctx.lineTo(hw - 5, -hh + 5);
-      ctx.stroke();
-
-      // Teal-steel corner frame & rivets
-      ctx.strokeStyle = '#3ad8d6';
-      ctx.lineWidth = 2.5;
-      roundRect(ctx, -hw + 1, -hh + 1, d.w - 2, d.h - 2, 5);
-      ctx.stroke();
-
-      // Subtle glowing "?" or crack when damaged
-      if (d.hp < d.maxHp) {
-        ctx.strokeStyle = '#180c06';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(-8, -10);
-        ctx.lineTo(0, -1);
-        ctx.lineTo(-4, 7);
-        ctx.lineTo(9, 12);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = '#ffe56b';
-        ctx.font = '900 15px "Chakra Petch", system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('?', 0, 1);
-      }
-    } else {
-      // CRYSTAL TECH MONITOR (Classic Jazz/Sonic shootable reward pod!)
-      const hw = d.w * 0.5;
-      const hh = d.h * 0.5;
-      const pulse = 0.72 + 0.28 * Math.sin(time * 5.2 + d.id);
-
-      // Soft crystal halo
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
-      glow.addColorStop(0, `rgba(56, 248, 255, ${(0.32 * pulse).toFixed(2)})`);
-      glow.addColorStop(1, 'rgba(20, 180, 210, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, 32, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Pedestal feet
-      ctx.fillStyle = '#244152';
-      ctx.fillRect(-14, hh - 5, 28, 5);
-
-      // Faceted crystal tech casing
-      ctx.fillStyle = flash ? '#ffffff' : '#184b5c';
-      roundRect(ctx, -hw, -hh, d.w, d.h - 4, 7);
-      ctx.fill();
-      ctx.strokeStyle = flash ? '#ffffff' : '#4df8ff';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      // Glowing CRT display screen
-      ctx.fillStyle = '#06202b';
-      roundRect(ctx, -hw + 5, -hh + 5, d.w - 10, d.h - 15, 4);
-      ctx.fill();
-
-      // Preview glyph of hidden reward inside the monitor!
-      const iconSpec = getMonitorRewardBadge(d.reward);
-      ctx.fillStyle = iconSpec.color;
-      ctx.font = '900 12px "Chakra Petch", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(iconSpec.label, 0, -2);
-
-      // Damage crack across screen after first hit
-      if (d.hp < d.maxHp) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(-10, -10);
-        ctx.lineTo(1, 0);
-        ctx.lineTo(10, 6);
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-  }
 }
 
-function getMonitorRewardBadge(reward: PickupKind): { label: string; color: string } {
+function getRewardAccentColor(reward: PickupKind): string {
   switch (reward) {
-    case PickupKind.SHIELD:
-      return { label: 'SHD', color: '#5cffff' };
-    case PickupKind.GOLDEN_CARROT:
-      return { label: 'HP+', color: '#ffe552' };
-    case PickupKind.CARROT:
-      return { label: '+HP', color: '#ff9638' };
     case PickupKind.AMMO_BOUNCER:
-      return { label: 'BNC', color: '#ccff3d' };
+      return '#38bfff';
     case PickupKind.AMMO_TOASTER:
-      return { label: 'FLM', color: '#ff7b29' };
+      return '#ff7828';
     case PickupKind.AMMO_RF:
-      return { label: 'RF', color: '#ff4270' };
-    case PickupKind.GEM:
-      return { label: 'GEM', color: '#3df8ff' };
+      return '#ff385c';
+    case PickupKind.SHIELD:
+    case PickupKind.GOLDEN_CARROT:
+      return '#ffd94a';
+    case PickupKind.CARROT:
+      return '#ff8f32';
     default:
-      return { label: '★', color: '#ffe552' };
+      return '#45f5de';
   }
 }
 

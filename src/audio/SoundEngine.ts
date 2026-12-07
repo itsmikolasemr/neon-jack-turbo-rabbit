@@ -174,6 +174,55 @@ export class SoundEngine {
     }
   }
 
+  /** Shimmering ascending harp & bell sparkle chime for Magic Top Hat warps */
+  playMagicWarp(): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    const harp = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093.0];
+    harp.forEach((f, i) => {
+      this.playTone(f, 'sine', t + i * 0.038, 0.22, 0.16);
+      this.playTone(f * 0.5, 'triangle', t + i * 0.038, 0.16, 0.09);
+    });
+  }
+
+  playVineGrab(): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    this.playTone(320, 'triangle', t, 0.06, 0.12);
+    this.playNoiseBurst(0.07, 1600, 0.1);
+  }
+
+  playSpeedTube(): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    const osc = this.ctx!.createOscillator();
+    const g = this.ctx!.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(300, t);
+    osc.frequency.exponentialRampToValueAtTime(1480, t + 0.24);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    osc.connect(g).connect(this.sfxGain!);
+    osc.start(t);
+    osc.stop(t + 0.27);
+  }
+
+  playMushroomBounce(): void {
+    if (!this.ready()) return;
+    const t = this.ctx!.currentTime;
+    const osc = this.ctx!.createOscillator();
+    const g = this.ctx!.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(520, t + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.24);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    osc.connect(g).connect(this.sfxGain!);
+    osc.start(t);
+    osc.stop(t + 0.27);
+  }
+
   playSpring(diagonal = false): void {
     if (!this.ready()) return;
     const t = this.ctx!.currentTime;
